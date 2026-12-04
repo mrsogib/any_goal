@@ -1,0 +1,55 @@
+package app.anygoal.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
+@Composable
+fun Root(vm: MainViewModel) {
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    val snack = remember { SnackbarHostState() }
+    LaunchedEffect(ui.message) {
+        ui.message?.let {
+            snack.showSnackbar(it)
+            vm.clearMessage()
+        }
+    }
+    BackHandler(enabled = ui.phase == Phase.READY && ui.screen == Screen.INTENT) { vm.intentDismiss() }
+    BackHandler(enabled = ui.phase == Phase.READY && ui.screen == Screen.MAIN && ui.isHome) { vm.openGrid() }
+
+    Scaffold(snackbarHost = { SnackbarHost(snack) }) { inner ->
+        Box(Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner).imePadding()) {
+            when (ui.phase) {
+                Phase.LOADING -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                Phase.ONBOARDING -> OnboardingScreen(
+                    onFinish = { d, folder, pass -> vm.finishOnboarding(d, folder, pass) },
+                    onRestore = { vm.restore(it, null) },
+                )
+                Phase.LOCKED -> LockedScreen(vm)
+                Phase.RECOVER -> RecoverScreen(ui.recoverMessage, vm)
+                Phase.READY -> when (ui.screen) {
+                    Screen.INTENT -> IntentScreen(ui, vm)
+                    Screen.GRID -> GridScreen(vm)
+                    Screen.MAIN -> MainScreen(ui, vm)
+                }
+            }
+            ui.pending?.let { p ->
+                PassphraseDialog(
+                    title = "This backup is encrypted",
+                    onSubmit = { pass ->
+                        when (p) {
+                            is Pending.Restore -> vm.restore(p.uri, pass)
+                            is Pending.Import -> vm.importFile(p.uri, pass)
+                        }
+                    },
+                    onCancel = { vm.cancelPending() },
+                )
+            }
+            if (ui.busy) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
+        }
+    }
+}
