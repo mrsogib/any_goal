@@ -7,6 +7,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 
 @Composable
 fun Root(vm: MainViewModel) {
@@ -18,8 +19,18 @@ fun Root(vm: MainViewModel) {
             vm.clearMessage()
         }
     }
-    BackHandler(enabled = ui.phase == Phase.READY && ui.screen == Screen.INTENT) { vm.intentDismiss() }
-    BackHandler(enabled = ui.phase == Phase.READY && ui.screen == Screen.MAIN && ui.isHome) { vm.openGrid() }
+    LaunchedEffect(ui.lock) {
+        while (ui.lock > 0) {
+            delay(5000)
+            vm.refreshLock()
+        }
+    }
+    val ready = ui.phase == Phase.READY
+    // During a session nothing but the session screen is shown.
+    val screen = if (ready && ui.lock > 0) Screen.INTENT else ui.screen
+
+    BackHandler(enabled = ready && screen == Screen.INTENT) { if (ui.lock == 0) vm.intentDismiss() }
+    BackHandler(enabled = ready && screen == Screen.MAIN && ui.isHome) { vm.openGrid() }
 
     Scaffold(snackbarHost = { SnackbarHost(snack) }) { inner ->
         Box(Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner).imePadding()) {
@@ -31,7 +42,7 @@ fun Root(vm: MainViewModel) {
                 )
                 Phase.LOCKED -> LockedScreen(vm)
                 Phase.RECOVER -> RecoverScreen(ui.recoverMessage, vm)
-                Phase.READY -> when (ui.screen) {
+                Phase.READY -> when (screen) {
                     Screen.INTENT -> IntentScreen(ui, vm)
                     Screen.GRID -> GridScreen(vm)
                     Screen.MAIN -> MainScreen(ui, vm)
@@ -49,6 +60,8 @@ fun Root(vm: MainViewModel) {
                     onCancel = { vm.cancelPending() },
                 )
             }
+            if (ui.emergency && ui.lock > 0) EmergencyDialog(onConfirm = { vm.confirmEmergency() }, onCancel = { vm.cancelEmergency() })
+            if (ui.permDialog) FocusSetupDialog(onClose = { vm.closePermDialog() }, onStartWithout = { vm.startWithoutLock() })
             if (ui.busy) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
         }
     }

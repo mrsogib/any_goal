@@ -18,7 +18,12 @@ class ManifestTest {
 
     @Test fun onlyExpectedPermissions() {
         val perms = Regex("uses-permission android:name=\"([^\"]+)\"").findAll(manifest()).map { it.groupValues[1] }.toSet()
-        assertTrue(perms == setOf("android.permission.POST_NOTIFICATIONS", "android.permission.RECEIVE_BOOT_COMPLETED"))
+        val expected = setOf(
+            "android.permission.POST_NOTIFICATIONS", "android.permission.RECEIVE_BOOT_COMPLETED",
+            "android.permission.SYSTEM_ALERT_WINDOW", "android.permission.PACKAGE_USAGE_STATS",
+            "android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
+        )
+        assertTrue("Unexpected permissions: $perms", perms == expected)
     }
 
     @Test fun canBeChosenAsHomeApp() {

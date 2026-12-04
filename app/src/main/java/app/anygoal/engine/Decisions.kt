@@ -70,9 +70,9 @@ object Decisions {
     fun dismiss(v: Vault, now: Long): Vault =
         log(v.copy(state = v.state.copy(bypassUntil = now + v.settings.bypassCooldownMinutes * MIN)), now, Decision.DISMISS)
 
-    /** Emergency bypass: leaves right away, writes nothing to history. */
-    fun emergencyBypass(v: Vault, now: Long): Vault =
-        v.copy(state = v.state.copy(bypassUntil = now + v.settings.bypassCooldownMinutes * MIN))
+    /** Emergency exit: ends the session early. It is recorded in History without judgment. */
+    fun emergencyExit(v: Vault, now: Long): Vault =
+        log(v.copy(state = v.state.copy(bypassUntil = now + v.settings.bypassCooldownMinutes * MIN)), now, Decision.EMERGENCY)
 
     fun note(v: Vault, now: Long, text: String): Vault = if (text.isBlank()) v else log(v, now, Decision.NOTE, text)
 
@@ -135,6 +135,33 @@ object Decisions {
 
     fun removeOutcome(v: Vault, id: String): Vault =
         v.copy(outcomes = v.outcomes.filter { it.id != id }, actions = v.actions.filter { it.outcomeId != id })
+
+    fun renameMilestone(v: Vault, now: Long, title: String): Vault {
+        val m = v.currentMilestone() ?: return addMilestone(v, now, title)
+        if (title.isBlank() || m.title == title.trim()) return v
+        return v.copy(milestones = v.milestones.map { if (it.id == m.id) it.copy(title = title.trim(), updatedAt = now) else it })
+    }
+
+    fun renameOutcome(v: Vault, now: Long, title: String): Vault {
+        val o = v.currentOutcome() ?: return addOutcome(v, now, title)
+        if (title.isBlank() || o.title == title.trim()) return v
+        return v.copy(outcomes = v.outcomes.map { if (it.id == o.id) it.copy(title = title.trim(), updatedAt = now) else it })
+    }
+
+    /** One call for the simple Plan screen: edit objective, milestone, outcome and next action together. */
+    fun syncPlan(
+        v: Vault, now: Long, objective: String, why: String, date: String?,
+        milestone: String, outcome: String, action: String, minutes: Int,
+    ): Vault {
+        var x = setObjective(v, now, objective, why, date)
+        if (milestone.isNotBlank()) x = renameMilestone(x, now, milestone)
+        if (outcome.isNotBlank()) x = renameOutcome(x, now, outcome)
+        if (action.isNotBlank()) {
+            val a = x.currentAction()
+            if (a == null || a.title != action.trim() || a.minutes != minutes) x = setAction(x, now, action, minutes)
+        }
+        return x
+    }
 
     fun fromOnboarding(d: OnboardingData, now: Long): Vault {
         var v = Vault.empty(now).copy(settings = d.settings)

@@ -29,10 +29,12 @@ class MainActivity : ComponentActivity() {
     private fun handle(i: Intent?) {
         val home = i?.hasCategory(Intent.CATEGORY_HOME) == true
         val manual = i?.getBooleanExtra(EXTRA_CHECKIN, false) == true
-        vm.onLaunch(home, manual)
+        val emergency = i?.getBooleanExtra(EXTRA_EMERGENCY, false) == true
+        vm.onLaunch(home, manual, emergency)
     }
 
     companion object {
         const val EXTRA_CHECKIN = "app.anygoal.CHECKIN"
+        const val EXTRA_EMERGENCY = "app.anygoal.EMERGENCY"
     }
 }

@@ -11,7 +11,7 @@ fun newId(): String = UUID.randomUUID().toString()
 @Serializable enum class ActionStatus { ACTIVE, DONE, DROPPED }
 
 @Serializable
-enum class Decision { START, DONE, SMALLER, PLAN, SCHEDULE, REST, NOT_TODAY, DISMISS, PAUSE, RESUME, NOTE, STOP }
+enum class Decision { START, DONE, SMALLER, PLAN, SCHEDULE, REST, NOT_TODAY, DISMISS, PAUSE, RESUME, NOTE, STOP, EMERGENCY }
 
 @Serializable
 enum class PromptType {
@@ -68,6 +68,8 @@ data class UserSettings(
     val quietEndMin: Int = 7 * 60,
     val restCooldownHours: Int = 24,
     val bypassCooldownMinutes: Int = 30,
+    /** Apps usable during a focus session (Phone is always allowed and not stored here). Max 7. */
+    val allowedApps: List<String> = emptyList(),
 )
 
 /** Small runtime state used by the "should I show the Intent Screen now?" rules. */

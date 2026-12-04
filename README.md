@@ -1,132 +1,137 @@
 # Any Goal
 
-A calm, private Android app that keeps **one long-term goal** in front of you. It shows a full-screen **Intent Screen** with your objective, your current milestone, this week's outcome and your next small action, and asks one useful question at a time.
-
-It is not a task manager. It is a quiet nudge back to what matters.
+A calm, private Android app for one long-term goal. It shows the next small step, and when you start a task it keeps only the apps you chose open until you finish.
 
 > **Privacy statement:** This app does not request internet access, does not send data anywhere, and stores data only in the folder you choose.
 
-## What it does
+## How it works (simple)
 
-- **Intent Screen:** objective, optional "why it matters" (collapsed), milestone, weekly outcome, next action with time estimate, and one context-specific question.
-- **Big, low-friction buttons:** Start now, Make it smaller, Plan / break it down, Schedule later, Intentional rest, Not today, Continue to phone. "Not today" asks one gentle follow-up: *What would make this easier tomorrow?*
-- **Local rules engine** (no AI, no internet): `engine/PromptEngine.kt`. Rules run top to bottom and the first match wins. They are listed in the code with comments and covered by unit tests.
-- **Show-or-not policy** for the Home screen: `ShowPolicy` (first open each day, every N hours, before a focus time, evening review, manual only, quiet hours, skip today, rest cooldown, bypass cooldown).
-- **Tabs:** Today, Objective, Plan, History, Settings, Data and Privacy.
-- **No shaming:** no streaks, no red overdue warnings, no guilt wording. Notifications never contain your goal.
-- Light and dark mode, large tap targets, text labels on every control.
+1. **Intent Screen** appears (when you go Home, or when you tap Check in). It shows your goal, this week's outcome and the next small action.
+2. Tap **Start now**. A timer starts and **focus lock** begins: only **Phone** and the apps you picked (up to 7 more, 8 total) can be opened.
+3. Tap **I finished it** when done. The lock ends. If you need more time, tap **Add 10 minutes**.
+4. The only other way out is **Emergency exit**. It asks you to wait 5 seconds and confirm, and it is written in History as "Left early", without judgment.
 
-## Android limits you should know
+If your goal has no milestone, outcome or action yet, Any Goal just asks for it. There is a **Not now** button for those setup questions only, because there is no task to finish yet.
 
-1. **Android has no "device unlocked" hook for apps.** The most reliable way to appear "before the app grid" is to be the **Home (launcher) app**. Any Goal can be selected as your Home app, and then shows the Intent Screen whenever the Home screen is shown, if your rules say it should.
-2. Some phone makers and Android versions bring the Home screen up inconsistently after unlock. So Any Goal also works as a normal app, with a manual **Check in** button and optional **gentle reminder notifications**.
-3. After you tap **Continue to phone**, Any Goal shows its own simple app grid (all launchable apps). Android does not allow an app to "hand over" to the previous launcher silently, so there is also a **Choose a different Home app** button that opens Android's Home app setting.
-4. There are **no overlays, no accessibility service, no lock-screen tricks**. You can always leave: every screen has **Continue to phone / Dismiss**, and an **Emergency bypass** button. The Back button also always leaves the Intent Screen.
-5. Reminder alarms are inexact (Android may delay them a little to save battery). This avoids needing the exact-alarm permission.
-6. Android 13 and above asks permission before showing notifications.
+Three tabs only: **Today**, **Plan**, **Settings**. Settings sections are collapsed by default: *Focus apps and lock*, *When Any Goal asks*, *Data and privacy*.
 
-## How to choose it as your default Home app
+## Focus lock: what it does and does not do
 
-1. Install the app and finish setup.
-2. Open the **Today** tab and tap **Open Home app settings**, or go to Android **Settings > Apps > Default apps > Home app** (the path differs by phone maker).
-3. Choose **Any Goal**.
-4. Press the Home button. To go back to your old launcher later, choose it again in the same setting.
+Android has no built-in "kiosk for one app list" for normal apps, so Any Goal uses two special permissions that **you** turn on:
+
+- **Display over other apps:** lets Any Goal show a plain cover screen ("Finish your task first") on top of an app you did not choose. The cover has two buttons: *Back to my task* and *Emergency exit*.
+- **Usage access:** lets Any Goal see which app is currently in front, nothing else. It never reads app content.
+
+How it behaves:
+
+- A small foreground service runs **only during a session** and checks the front app about every 0.7 seconds. Android shows its notification (with an **Emergency exit** action) the whole time.
+- Always allowed: Phone and the in-call screen, the keyboard, system UI (notifications, quick settings), permission dialogs, and the emergency dialer.
+- Your chosen apps can only be changed **outside a session**. The Settings screen is not reachable during one.
+- It **fails open**: a session that was never started ends after 20 minutes, and no lock can last longer than 2 hours. If the service is killed (for example by aggressive battery saving on some phones), the cover disappears.
+- Without the two permissions, or if you tap *Start without lock this time*, the session still runs as a timer, but nothing is blocked.
+- This is a self-control tool, not tamper-proof security. You can still reboot, use safe mode, or remove the permissions. That is deliberate: you stay in control.
+
+## Android limits
+
+1. Android has no "unlocked" hook for apps. The closest reliable option is being the **Home app**. Choose Any Goal in Android settings (**Settings > Apps > Default apps > Home app**, wording differs by phone). The Today tab has a **Set up focus lock** button that opens the right screens.
+2. Some phones show Home inconsistently after unlock. Check in and reminder notifications still work.
+3. Reminder alarms are inexact (Android may delay them to save battery).
+4. Android 13 and above asks before showing notifications.
 
 ## Build locally
 
-You need Android Studio (recent version) with JDK 17.
+You need Android Studio with JDK 17.
 
-1. Open this folder in Android Studio and let Gradle sync.
-   - If Android Studio asks for a Gradle wrapper, install Gradle 8.7 once and run `gradle wrapper --gradle-version 8.7` in this folder (optional; CI does not need it).
-2. Run unit tests: `gradle :app:testDebugUnitTest`
-3. Build the debug APK: `gradle :app:assembleDebug`
-   The APK is at `app/build/outputs/apk/debug/app-debug.apk`.
-4. UI test (needs an emulator or phone): `gradle :app:connectedDebugAndroidTest`
+1. Open this folder in Android Studio and let Gradle sync. (If it wants a wrapper, install Gradle 8.7 and run `gradle wrapper --gradle-version 8.7` once. CI does not need it.)
+2. Unit tests: `gradle :app:testDebugUnitTest`
+3. Debug APK: `gradle :app:assembleDebug` (output: `app/build/outputs/apk/debug/app-debug.apk`)
+4. UI test (emulator or phone): `gradle :app:connectedDebugAndroidTest`
 
-## Get the APK from GitHub Actions
+## GitHub Actions APK
 
-1. Push this project to a GitHub repository (see the end of this file).
-2. Open the repo's **Actions** tab. The workflow **Build debug APK** runs on every push. You can also start it with **Run workflow**.
-3. Open the finished run. Under **Artifacts**, download **any-goal-debug-apk**. It is a zip that contains `app-debug.apk`.
+1. Push to GitHub (commands at the bottom).
+2. Open **Actions > Build debug APK**. It runs on every push, or start it with **Run workflow**.
+3. Open the finished run, download the artifact **any-goal-debug-apk** (a zip with `app-debug.apk`).
 
-## Install the APK on a phone
+## Install on a phone
 
-1. Copy `app-debug.apk` to the phone (USB, a cloud drive you already use, or a message to yourself).
-2. Open it from the Files app. Android will ask you to allow installs from that app ("Install unknown apps"). Allow it for that one app only.
-3. Tap **Install**. Debug APKs are signed with a debug key, which is fine for personal use.
+1. Copy `app-debug.apk` to the phone and open it from Files.
+2. Allow "Install unknown apps" for that file manager only, then tap Install.
+3. Open Any Goal and finish setup. Then use **Today > Set up focus lock** and allow the two permissions.
 
-## How your data survives uninstall
+## Data survives uninstall
 
-Normal app storage is deleted when you uninstall. So Any Goal saves your vault **in a folder you choose**, using Android's Storage Access Framework folder picker.
-
-- During setup you choose (or create) a folder, for example **Any Goal Data**. Pick a subfolder: Android 11 and above does not let apps use the top of storage or the Downloads folder.
-- Any Goal writes `anygoal-vault.json` there after every change. You can also create `anygoal-backup-YYYY-MM-DD.json` files from **Data and Privacy > Export backup**.
-- Those files stay in the folder when you uninstall the app.
-- Backup and vault files are **versioned** (`schemaVersion`) so future app versions can migrate them.
-- If you skip the folder in setup, data stays in private app storage and **is deleted on uninstall**. The app warns you about this.
+- During setup you choose (or create) a folder, for example **Any Goal Data**. Pick a subfolder: Android 11 and above does not allow the top of storage or Downloads.
+- Any Goal writes `anygoal-vault.json` there after every change. **Settings > Data and privacy > Export backup** creates `anygoal-backup-YYYY-MM-DD.json`.
+- The files stay when you uninstall. Files are versioned (`schemaVersion`) for future migrations.
+- If you skip the folder, data stays in private app storage and **is deleted on uninstall**. The app warns you.
 
 ### Restore after reinstall
 
-1. Install Any Goal again and open it.
-2. Tap **Restore existing data**.
-3. Pick the **same folder** you used before.
-4. If the vault is encrypted, type your passphrase.
+1. Install and open Any Goal, tap **Restore existing data**.
+2. Pick the **same folder**. (Uninstalling keeps the files, but Android removes the old folder permission, so you must pick it again.)
+3. If the vault is encrypted, enter your passphrase.
 
-Why you must pick the folder again: uninstalling keeps the files, but Android removes the old app's permission to the folder. The new install has to be given access again.
+You can also restore from one file: **Data and privacy > Import / restore from a backup file**. Invalid, damaged or too-new files are rejected with a plain message and nothing changes.
 
-You can also restore from a single backup file: **Data and Privacy > Import / restore from a backup file**. Invalid, damaged or newer-version files are rejected with a plain message and nothing is changed.
+## Encryption
 
-## Storage modes and encryption
+- **Standard:** readable JSON, easiest recovery.
+- **Encrypted:** AES-256-GCM (tampering is detected). Key from your passphrase via PBKDF2-HMAC-SHA256, 210,000 rounds, random salt, fresh IV on every save.
+- The passphrase is **never stored**, because a stored key would be lost on uninstall. Any Goal asks for it after the app process restarts.
+- **If you forget the passphrase, nobody can recover the data.**
 
-- **Standard:** readable JSON. Easiest to recover.
-- **Encrypted:** the vault is encrypted with **AES-256-GCM** (authenticated, so tampering is detected). The key is made from your passphrase with **PBKDF2-HMAC-SHA256** (210,000 rounds, random salt, random IV on every save).
-- The passphrase is **never stored** anywhere, because a key kept in app storage would be lost on uninstall. After the app process restarts, Any Goal asks for the passphrase to unlock.
-- **If you forget the passphrase, the data cannot be recovered by anyone.** Keep a standard backup elsewhere if that worries you.
-- Backups follow the current mode (an encrypted vault creates encrypted backups).
+## What is stored where
 
-## What is stored, and where
+- In your folder: objective, reason, milestones, outcomes, actions, history, notes, settings, and the package names of your chosen apps.
+- In private app storage: a small schedule copy (times and flags, plus the chosen app package names, no goal text), the folder link, the storage mode, and a tiny lock record (phase and end time, never your task text).
+- No analytics, ads, accounts, device identifiers, or crash reporting. No logging calls in the code. Cloud backup and device transfer are switched off.
 
-- In your folder: objective, reason, milestones, weekly outcomes, actions, prompt history, decisions (completed, postponed, paused, rest), optional notes, timestamps, schedule settings.
-- In private app storage, always: a small **schedule copy** (times and on/off flags, no goal text) so reminders can work offline, plus the folder link and storage mode.
-- No device identifiers, no analytics, no crash reporting, no ads, no accounts. No logging of your content (the app contains no logging calls).
-- Cloud backup and device-transfer of app data are turned off in the manifest.
+## Permissions (all explained)
 
-## Dependencies (all minimal, all offline)
+| Permission | Why |
+|---|---|
+| `POST_NOTIFICATIONS` | Gentle reminders and the session notification |
+| `RECEIVE_BOOT_COMPLETED` | Re-plan reminders after reboot |
+| `SYSTEM_ALERT_WINDOW` | The cover screen over apps you did not choose |
+| `PACKAGE_USAGE_STATS` | See which app is in front during a session |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE` | The session service Android requires to show a notification |
+
+There is **no Internet permission**. A unit test fails the build if it is ever added.
+
+## Dependencies
 
 | Dependency | Why |
 |---|---|
-| Jetpack Compose BOM, `compose.ui`, `material3` | The user interface (Material 3) |
-| `androidx.core:core-ktx` | Kotlin helpers, bitmap conversion for the app grid |
-| `androidx.activity:activity-compose` | Compose host, folder and file pickers, back handling |
-| `lifecycle-viewmodel-compose`, `lifecycle-runtime-compose` | ViewModel and lifecycle-aware state |
-| `androidx.documentfile` | Reading and writing files in the folder you picked |
-| `kotlinx-serialization-json` | JSON vault format (also runs in plain JVM unit tests) |
-| `junit` (test) | Unit tests |
-| `compose.ui:ui-test-junit4`, `ui-test-manifest`, `androidx.test.ext:junit`, `androidx.test:runner` (test) | The onboarding UI test |
+| Compose BOM, `compose.ui`, `material3` | Interface |
+| `core-ktx` | Kotlin helpers, icons for the app list |
+| `activity-compose` | Compose host, folder and file pickers, back handling |
+| `lifecycle-viewmodel-compose`, `lifecycle-runtime-compose` | ViewModel, lifecycle-aware state |
+| `documentfile` | Reading and writing in your chosen folder |
+| `kotlinx-serialization-json` | JSON vault format |
+| test: `junit`, `ui-test-junit4`, `ui-test-manifest`, `androidx.test.ext:junit`, `androidx.test:runner` | Tests |
 
-Encryption uses the standard Java `javax.crypto` classes. No third-party crypto library.
+Encryption uses standard `javax.crypto`. No third-party crypto.
 
 ## Project layout
 
 ```
 app/src/main/java/app/anygoal/
-  MainActivity.kt          Launcher / Home entry point
-  model/Models.kt          Data classes (UUIDs, schema version, timestamps)
-  engine/PromptEngine.kt   Rules engine, ShowPolicy, ReminderPlan, ScheduleOptions
-  engine/Decisions.kt      Pure state changes (complete, postpone, rest, plan...)
-  data/VaultCodec.kt       JSON + AES-GCM encryption + migration
-  data/Stores.kt           Folder (SAF) store, private store, schedule copy
-  data/Repository.kt       Load, save, restore, import, export, delete
-  notify/Reminders.kt      Gentle reminders (alarm + notification + boot)
-  ui/                      Compose screens and ViewModel
-app/src/test/              Unit tests (rules, JSON, encryption, manifest)
-app/src/androidTest/       UI test and installed-permission test
+  MainActivity.kt        Launcher / Home entry point
+  model/Models.kt        Data classes (UUIDs, schema version, timestamps)
+  engine/                PromptEngine (rules), ShowPolicy, ReminderPlan, Decisions
+  focus/                 FocusService (cover screen), LockStore, rules, permissions
+  data/                  VaultCodec (JSON + AES-GCM), Stores (folder), Repository
+  notify/Reminders.kt    Gentle reminders
+  ui/                    Screens: Onboarding, IntentScreen, MainTabs, Settings...
+app/src/test/            Rules, JSON, encryption, focus rules, manifest tests
+app/src/androidTest/     Onboarding UI test, installed-permission test
 .github/workflows/build.yml
 ```
 
 ## Changing the rules
 
-Open `engine/PromptEngine.kt`. Each rule is a numbered block in `select()`. Change the order or the constants (`STUCK_POSTPONES`, `OVERDUE_MS`, `STALE_MS`). Run `gradle :app:testDebugUnitTest` to check you did not break anything. A future optional local AI module could be added by wrapping `select()` behind an interface; nothing like that is included now.
+`engine/PromptEngine.kt`: each rule is a numbered block in `select()`. Safety limits for the lock are in `focus/FocusRules.kt` (`MAX_MS`, `GATE_MS`, `MAX_CHOSEN`).
 
 ## Put it on GitHub
 
@@ -134,9 +139,9 @@ Open `engine/PromptEngine.kt`. Each rule is a numbered block in `select()`. Chan
 cd AnyGoal
 git init
 git add .
-git commit -m "Any Goal MVP"
+git commit -m "Any Goal"
 git branch -M main
 git remote add origin https://github.com/<your-user>/any-goal.git
 git push -u origin main
 ```
-Create the empty repository `any-goal` on github.com first (no README, no .gitignore). Then open the **Actions** tab as described above.
+Create the empty repository `any-goal` on github.com first (no README, no .gitignore).

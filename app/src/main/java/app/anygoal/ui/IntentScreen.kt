@@ -1,5 +1,8 @@
 package app.anygoal.ui
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -8,54 +11,46 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.anygoal.engine.ScheduleOptions
+import app.anygoal.engine.Decisions
+import app.anygoal.focus.LockRules
 import app.anygoal.model.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
-private enum class Sub { HOME, SMALLER, SCHEDULE, FOLLOWUP, NOTE, DOING, DEFINE_NEXT }
+private enum class Sub { HOME, SMALLER, NOTE, DEFINE_NEXT }
 
 @Composable
 fun IntentScreen(ui: UiState, vm: MainViewModel) {
     val v = ui.vault ?: return
     val prompt = ui.prompt ?: return
     val action = v.currentAction()
-    val milestone = v.currentMilestone()
-    val outcome = v.currentOutcome()
+    val locked = ui.lock > 0
+    val running = ui.lock == LockRules.RUNNING
 
     var sub by rememberSaveable { mutableStateOf(Sub.HOME) }
-    var fromFollowUp by rememberSaveable { mutableStateOf(false) }
     var text by rememberSaveable { mutableStateOf("") }
     var minutes by rememberSaveable { mutableStateOf(15) }
-    var remaining by rememberSaveable { mutableStateOf(900) }
     var showWhy by rememberSaveable { mutableStateOf(false) }
     var noteLabel by rememberSaveable { mutableStateOf("A short note") }
+    var nowTick by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(running) {
+        if (running) {
+            while (true) {
+                delay(1000)
+                nowTick = System.currentTimeMillis()
+            }
+        }
+    }
 
     fun open(s: Sub, prefill: String = "", label: String = "A short note") {
         text = prefill
         noteLabel = label
         sub = s
-    }
-    fun finishSub() {
-        if (fromFollowUp) {
-            fromFollowUp = false
-            sub = Sub.HOME
-            vm.closeIntent()
-        } else {
-            sub = Sub.HOME
-        }
-    }
-    fun cancelSub() {
-        sub = if (fromFollowUp) Sub.FOLLOWUP else Sub.HOME
-    }
-
-    LaunchedEffect(sub) {
-        if (sub == Sub.DOING) {
-            while (remaining > 0) {
-                delay(1000)
-                remaining -= 1
-            }
-        }
     }
 
     Column(
@@ -64,7 +59,7 @@ fun IntentScreen(ui: UiState, vm: MainViewModel) {
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("What matters", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TextButton(onClick = { vm.emergencyBypass() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Emergency bypass") }
+            if (locked) TextButton(onClick = { vm.requestEmergency() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Emergency exit") }
         }
         Text(v.objective?.title ?: "", style = MaterialTheme.typography.headlineMedium)
         if (!v.objective?.why.isNullOrBlank()) {
@@ -73,163 +68,131 @@ fun IntentScreen(ui: UiState, vm: MainViewModel) {
             }
             if (showWhy) Text(v.objective?.why ?: "", style = MaterialTheme.typography.bodyLarge)
         }
-
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Line("Milestone", milestone?.title)
-                Line("This week", outcome?.title)
-                Line("Next move", action?.let { "${it.title}  (${it.minutes} min)" })
+        val context = listOfNotNull(v.currentMilestone()?.title, v.currentOutcome()?.title).joinToString("  ·  ")
+        if (context.isNotBlank()) {
+            Text(context, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (action != null) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Next move", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(action.title, style = MaterialTheme.typography.titleLarge)
+                    Text("${action.minutes} min", style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
 
-        Text(
-            if (sub == Sub.FOLLOWUP) "What would make this easier tomorrow?" else prompt.question,
-            style = MaterialTheme.typography.titleLarge,
-        )
-
-        when (sub) {
-            Sub.HOME -> when (prompt.type) {
-                PromptType.DEFINE_MILESTONE -> {
-                    Field("Next milestone", text, "define") { text = it }
-                    BigButton("Save milestone", primary = true, enabled = text.isNotBlank()) {
-                        vm.change(true) { x, n -> Decisions.addMilestone(x, n, text) }
-                        text = ""
+        if (running && sub == Sub.HOME) {
+            val remaining = ((ui.lockEndsAt - nowTick) / 1000).coerceAtLeast(0)
+            Text("%02d:%02d".format(remaining / 60, remaining % 60), style = MaterialTheme.typography.displayLarge)
+            if (remaining == 0L) Text("Time is up. Did you finish?", style = MaterialTheme.typography.titleMedium)
+            BigButton("I finished it", primary = true) { vm.finishSession() }
+            BigButton("Add 10 minutes") { vm.extendSession() }
+        } else {
+            Text(prompt.question, style = MaterialTheme.typography.titleLarge)
+            when (sub) {
+                Sub.HOME -> when (prompt.type) {
+                    PromptType.DEFINE_MILESTONE -> {
+                        Field("Next milestone", text, "define") { text = it }
+                        BigButton("Save", primary = true, enabled = text.isNotBlank()) {
+                            vm.change(true) { x, n -> Decisions.addMilestone(x, n, text) }
+                            text = ""
+                        }
+                        BigButton("Not now") { vm.intentDismiss() }
+                    }
+                    PromptType.DEFINE_OUTCOME -> {
+                        Field("This week's outcome", text, "define") { text = it }
+                        BigButton("Save", primary = true, enabled = text.isNotBlank()) {
+                            vm.change(true) { x, n -> Decisions.addOutcome(x, n, text) }
+                            text = ""
+                        }
+                        BigButton("Not now") { vm.intentDismiss() }
+                    }
+                    PromptType.DEFINE_ACTION -> {
+                        Field("Smallest concrete next action", text, "define") { text = it }
+                        MinutesRow(minutes) { minutes = it }
+                        BigButton("Save", primary = true, enabled = text.isNotBlank()) {
+                            vm.change(true) { x, n -> Decisions.setAction(x, n, text, minutes) }
+                            text = ""
+                        }
+                        BigButton("Not now") { vm.intentDismiss() }
+                    }
+                    PromptType.OBJECTIVE_PAUSED -> {
+                        BigButton("Resume this objective", primary = true) { vm.change(true) { x, n -> Decisions.resume(x, n) } }
+                        BigButton("Not now") { vm.intentDismiss() }
+                    }
+                    PromptType.RESTING -> {
+                        BigButton("End rest and continue", primary = true) { vm.change(true) { x, _ -> Decisions.endRest(x) } }
+                        BigButton("Not now") { vm.intentDismiss() }
+                    }
+                    PromptType.AFTER_COMPLETION -> {
+                        BigButton("Set my next action", primary = true) { open(Sub.DEFINE_NEXT) }
+                        BigButton("Done for now") { vm.intentDismiss() }
+                    }
+                    PromptType.STUCK_ACTION -> if (action != null) {
+                        BigButton("Make it smaller or clearer", primary = true) { minutes = action.minutes; open(Sub.SMALLER, action.title) }
+                        BigButton("It is blocked") { open(Sub.NOTE, "", "What is blocking it?") }
+                        BigButton("It is no longer important") { vm.change(true) { x, n -> Decisions.dropAction(x, n) } }
+                    }
+                    else -> if (action != null) {
+                        BigButton("Start now", primary = true) { vm.startSession() }
+                        BigButton("Make it smaller") { minutes = action.minutes; open(Sub.SMALLER, action.title) }
                     }
                 }
-                PromptType.DEFINE_OUTCOME -> {
-                    Field("This week's outcome", text, "define") { text = it }
-                    BigButton("Save outcome", primary = true, enabled = text.isNotBlank()) {
-                        vm.change(true) { x, n -> Decisions.addOutcome(x, n, text) }
-                        text = ""
+                Sub.SMALLER -> {
+                    Field("Rewrite it so it feels doable", text, "smaller", minLines = 2) { text = it }
+                    MinutesRow(minutes) { minutes = it }
+                    BigButton("Save", primary = true, enabled = text.isNotBlank()) {
+                        vm.change(true) { x, n -> Decisions.rewrite(x, n, text, minutes) }
+                        sub = Sub.HOME
                     }
+                    BigButton("Cancel") { sub = Sub.HOME }
                 }
-                PromptType.DEFINE_ACTION -> {
+                Sub.NOTE -> {
+                    Field(noteLabel, text, "note", minLines = 3) { text = it }
+                    BigButton("Save", primary = true, enabled = text.isNotBlank()) {
+                        vm.change(true) { x, n -> Decisions.note(x, n, text) }
+                        sub = Sub.HOME
+                    }
+                    BigButton("Cancel") { sub = Sub.HOME }
+                }
+                Sub.DEFINE_NEXT -> {
                     Field("Smallest concrete next action", text, "define") { text = it }
                     MinutesRow(minutes) { minutes = it }
-                    BigButton("Save action", primary = true, enabled = text.isNotBlank()) {
+                    BigButton("Save", primary = true, enabled = text.isNotBlank()) {
                         vm.change(true) { x, n -> Decisions.setAction(x, n, text, minutes) }
                         text = ""
+                        sub = Sub.HOME
                     }
+                    BigButton("Cancel") { sub = Sub.HOME }
                 }
-                PromptType.OBJECTIVE_PAUSED -> {
-                    BigButton("Resume this objective", primary = true) { vm.change(true) { x, n -> Decisions.resume(x, n) } }
-                }
-                PromptType.RESTING -> {
-                    BigButton("End rest and continue", primary = true) { vm.change(true) { x, _ -> Decisions.endRest(x) } }
-                }
-                PromptType.AFTER_COMPLETION -> {
-                    BigButton("Continue: define the next action", primary = true) { open(Sub.DEFINE_NEXT) }
-                    BigButton("Plan / break it down") { vm.goPlan() }
-                    BigButton("Intentional stop") { vm.intentRest() }
-                }
-                PromptType.STUCK_ACTION -> if (action != null) {
-                    BigButton("It is too big") { minutes = action.minutes; open(Sub.SMALLER, action.title) }
-                    BigButton("It is unclear") { minutes = action.minutes; open(Sub.SMALLER, action.title) }
-                    BigButton("It is blocked") { open(Sub.NOTE, "", "What is blocking it?") }
-                    BigButton("It is no longer important") { vm.change(true) { x, n -> Decisions.dropAction(x, n) } }
-                }
-                else -> if (action != null) {
-                    if (prompt.type == PromptType.SMALLEST_STEP || prompt.type == PromptType.RE_ENGAGE) {
-                        Field("Smallest visible step", text, "step") { text = it }
-                        BigButton("Use this step", enabled = text.isNotBlank()) {
-                            vm.change(true) { x, n -> Decisions.rewrite(x, n, text, action.minutes) }
-                            text = ""
-                        }
-                    }
-                    if (prompt.type == PromptType.RISK_CHECK) {
-                        Field("A short note (optional)", text, "risk", minLines = 2) { text = it }
-                        BigButton("Save note", enabled = text.isNotBlank()) {
-                            vm.change(true) { x, n -> Decisions.note(x, n, text) }
-                            text = ""
-                        }
-                    }
-                    BigButton("Start now", primary = true) {
-                        vm.change { x, n -> Decisions.start(x, n) }
-                        remaining = action.minutes * 60
-                        sub = Sub.DOING
-                    }
-                    BigButton("Make it smaller") { minutes = action.minutes; open(Sub.SMALLER, action.title) }
-                    BigButton("Plan / break it down") { vm.goPlan() }
-                    BigButton("Schedule later") { sub = Sub.SCHEDULE }
-                    BigButton("Intentional rest") { vm.intentRest() }
-                    BigButton("Not today") {
-                        vm.change { x, n -> Decisions.notToday(x, n) }
-                        fromFollowUp = true
-                        sub = Sub.FOLLOWUP
-                    }
-                }
-            }
-
-            Sub.SMALLER -> {
-                Field("Rewrite it so it feels doable", text, "smaller", minLines = 2) { text = it }
-                MinutesRow(minutes) { minutes = it }
-                BigButton("Save", primary = true, enabled = text.isNotBlank()) {
-                    vm.change(true) { x, n -> Decisions.rewrite(x, n, text, minutes) }
-                    finishSub()
-                }
-                BigButton("Cancel") { cancelSub() }
-            }
-
-            Sub.SCHEDULE -> {
-                val now = System.currentTimeMillis()
-                ScheduleOptions.list(now).forEach { (label, at) ->
-                    BigButton(label) {
-                        vm.change(true) { x, n -> Decisions.schedule(x, n, at) }
-                        finishSub()
-                    }
-                }
-                BigButton("Cancel") { cancelSub() }
-            }
-
-            Sub.FOLLOWUP -> {
-                BigButton("Write a note") { open(Sub.NOTE) }
-                BigButton("Reduce the task") { minutes = action?.minutes ?: 15; open(Sub.SMALLER, action?.title ?: "") }
-                BigButton("Schedule a time") { sub = Sub.SCHEDULE }
-                BigButton("Pause the objective") { fromFollowUp = false; vm.pauseObjective() }
-                BigButton("I don't know") { fromFollowUp = false; sub = Sub.HOME; vm.closeIntent() }
-            }
-
-            Sub.NOTE -> {
-                Field(noteLabel, text, "note", minLines = 3) { text = it }
-                BigButton("Save note", primary = true, enabled = text.isNotBlank()) {
-                    vm.change(true) { x, n -> Decisions.note(x, n, text) }
-                    finishSub()
-                }
-                BigButton("Cancel") { cancelSub() }
-            }
-
-            Sub.DOING -> {
-                Text("%02d:%02d".format(remaining / 60, remaining % 60), style = MaterialTheme.typography.displayLarge)
-                Text(action?.title ?: "", style = MaterialTheme.typography.titleMedium)
-                BigButton("I finished it", primary = true) {
-                    vm.change(true) { x, n -> Decisions.complete(x, n) }
-                    sub = Sub.HOME
-                }
-                BigButton("Stop for now") { sub = Sub.HOME }
-            }
-
-            Sub.DEFINE_NEXT -> {
-                Field("Smallest concrete next action", text, "define") { text = it }
-                MinutesRow(minutes) { minutes = it }
-                BigButton("Save action", primary = true, enabled = text.isNotBlank()) {
-                    vm.change(true) { x, n -> Decisions.setAction(x, n, text, minutes) }
-                    text = ""
-                    sub = Sub.HOME
-                }
-                BigButton("Cancel") { sub = Sub.HOME }
             }
         }
 
-        Spacer(Modifier.height(8.dp))
-        BigButton(if (ui.isHome) "Continue to phone" else "Dismiss") { vm.intentDismiss() }
+        if (locked) {
+            Spacer(Modifier.height(8.dp))
+            AllowedAppsStrip(v.settings.allowedApps)
+        }
     }
 }
 
+/** Phone plus the apps you chose. This is the only way to other apps during a session. */
 @Composable
-private fun Line(label: String, value: String?) {
-    if (value.isNullOrBlank()) return
-    Column {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.titleMedium)
+private fun AllowedAppsStrip(chosen: List<String>) {
+    val ctx = LocalContext.current
+    val apps by produceState(emptyList<AppEntry>(), chosen) {
+        value = withContext(Dispatchers.IO) { listOfNotNull(Apps.phone(ctx)) + Apps.byPackages(ctx, chosen) }
+    }
+    Text("Apps you can use now", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        apps.forEach { a ->
+            Column(
+                Modifier.width(72.dp).heightIn(min = 72.dp).clickable { Apps.launch(ctx, a.pkg) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (a.icon != null) Image(bitmap = a.icon, contentDescription = null, modifier = Modifier.size(48.dp))
+                Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+            }
+        }
     }
 }

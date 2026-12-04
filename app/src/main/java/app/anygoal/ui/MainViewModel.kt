@@ -6,6 +6,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.anygoal.data.*
 import app.anygoal.engine.*
+import app.anygoal.focus.FocusController
+import app.anygoal.focus.FocusPermissions
+import app.anygoal.focus.LockRules
+import app.anygoal.focus.LockStore
 import app.anygoal.model.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +42,10 @@ data class UiState(
     val folderName: String? = null,
     val encrypted: Boolean = false,
     val pending: Pending? = null,
+    val lock: Int = 0,
+    val lockEndsAt: Long = 0,
+    val emergency: Boolean = false,
+    val permDialog: Boolean = false,
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -45,7 +53,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _ui = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
 
-    private data class Launch(val home: Boolean, val manual: Boolean)
+    private data class Launch(val home: Boolean, val manual: Boolean, val emergency: Boolean)
 
     private var launch: Launch? = null
     private fun now() = System.currentTimeMillis()
@@ -84,8 +92,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- launch handling (Home button, notification, or app icon) ----
 
-    fun onLaunch(home: Boolean, manual: Boolean) {
-        launch = Launch(home, manual)
+    fun onLaunch(home: Boolean, manual: Boolean, emergency: Boolean = false) {
+        launch = Launch(home, manual, emergency)
         if (_ui.value.phase == Phase.READY) applyLaunch()
     }
 
@@ -96,6 +104,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (st.phase != Phase.READY) return
         launch = null
         val n = now()
+        val app = getApplication<Application>()
+        val phase = LockStore.phase(app, n)
+        if (phase > 0) {
+            // A session is in force: always come back to the session screen.
+            _ui.update {
+                it.copy(
+                    screen = Screen.INTENT, lock = phase, lockEndsAt = LockStore.endsAt(app),
+                    isHome = l.home || it.isHome, prompt = it.prompt ?: PromptEngine.select(v, n),
+                    emergency = it.emergency || l.emergency,
+                )
+            }
+            return
+        }
         when {
             l.manual -> showIntent("manual", null, l.home)
             l.home -> {
@@ -116,7 +137,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val n = now()
         val p = PromptEngine.select(v, n)
         val nv = Decisions.markShown(Decisions.recordPrompt(v, p, n, trigger), n, reason)
-        _ui.update { it.copy(vault = nv, prompt = p, screen = Screen.INTENT, isHome = home) }
+        // A task is waiting: lock the screen until it is done (or an emergency exit).
+        val gate = v.currentAction() != null && p.type != PromptType.RESTING && p.type != PromptType.OBJECTIVE_PAUSED
+        if (gate) FocusController.begin(getApplication<Application>())
+        _ui.update {
+            it.copy(
+                vault = nv, prompt = p, screen = Screen.INTENT, isHome = home,
+                lock = if (gate) LockRules.GATE else 0, lockEndsAt = 0,
+            )
+        }
         persist(nv)
     }
 
@@ -124,7 +153,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun closeIntent() = _ui.update { it.copy(screen = if (it.isHome) Screen.GRID else Screen.MAIN) }
     fun openGrid() = _ui.update { it.copy(screen = Screen.GRID) }
     fun openMain() = _ui.update { it.copy(screen = Screen.MAIN) }
-    fun goPlan() = _ui.update { it.copy(screen = Screen.MAIN, tab = 2) }
+    fun goPlan() = _ui.update { it.copy(screen = Screen.MAIN, tab = 1) }
     fun setTab(i: Int) = _ui.update { it.copy(tab = i) }
 
     // ---- changing data ----
@@ -160,14 +189,59 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         closeIntent()
     }
 
-    fun emergencyBypass() {
-        change { v, n -> Decisions.emergencyBypass(v, n) }
+    // ---- focus sessions ----
+
+    fun startSession() {
+        val a = _ui.value.vault?.currentAction() ?: return
+        if (!FocusPermissions.canEnforce(getApplication<Application>())) {
+            _ui.update { it.copy(permDialog = true) }
+            return
+        }
+        beginRun(a.minutes)
+    }
+
+    fun startWithoutLock() {
+        val a = _ui.value.vault?.currentAction() ?: return
+        beginRun(a.minutes)
+    }
+
+    private fun beginRun(minutes: Int) {
+        val app = getApplication<Application>()
+        change { v, n -> Decisions.start(v, n) }
+        FocusController.run(app, minutes)
+        _ui.update { it.copy(lock = LockRules.RUNNING, lockEndsAt = LockStore.endsAt(app), permDialog = false) }
+    }
+
+    fun closePermDialog() = _ui.update { it.copy(permDialog = false) }
+
+    fun finishSession() {
+        FocusController.end(getApplication<Application>())
+        change(true) { v, n -> Decisions.complete(v, n) }
+        _ui.update { it.copy(lock = 0, lockEndsAt = 0) }
+    }
+
+    fun extendSession() {
+        val app = getApplication<Application>()
+        FocusController.extend(app, 10)
+        _ui.update { it.copy(lockEndsAt = LockStore.endsAt(app)) }
+    }
+
+    fun requestEmergency() = _ui.update { it.copy(emergency = true) }
+    fun cancelEmergency() = _ui.update { it.copy(emergency = false) }
+
+    fun confirmEmergency() {
+        FocusController.end(getApplication<Application>())
+        change { v, n -> Decisions.emergencyExit(v, n) }
+        _ui.update { it.copy(lock = 0, lockEndsAt = 0, emergency = false) }
         closeIntent()
     }
 
-    fun intentRest() {
-        change { v, n -> Decisions.rest(v, n) }
-        closeIntent()
+    /** Safety net: if a lock ended by itself (time cap), release the screen. */
+    fun refreshLock() {
+        if (_ui.value.lock > 0 && LockStore.phase(getApplication<Application>()) == 0) {
+            _ui.update { it.copy(lock = 0, lockEndsAt = 0, emergency = false) }
+            closeIntent()
+        }
     }
 
     fun pauseObjective() {

@@ -33,11 +33,30 @@ class DecisionsTest {
         assertEquals(5, v.currentAction()?.minutes)
     }
 
-    @Test fun emergencyBypass_isNotLogged() {
+    @Test fun emergencyExit_isLoggedWithoutJudgment_andQuietsPrompts() {
         val before = fullVault()
-        val after = Decisions.emergencyBypass(before, NOW)
-        assertEquals(before.checkIns.size, after.checkIns.size)
+        val after = Decisions.emergencyExit(before, NOW)
+        assertEquals(Decision.EMERGENCY, after.checkIns.last().decision)
         assertTrue(after.state.bypassUntil > NOW)
+    }
+
+    @Test fun syncPlan_editsInPlace_andReplacesAction() {
+        val v = fullVault()
+        val r = Decisions.syncPlan(v, NOW + 1, "New objective", "why", null, "Case study 2", "Draft outline", "Open notes", 10)
+        assertEquals("New objective", r.objective?.title)
+        assertEquals(1, r.milestones.size)
+        assertEquals("Case study 2", r.currentMilestone()?.title)
+        assertEquals("Draft outline", r.currentOutcome()?.title)
+        assertEquals("Open notes", r.currentAction()?.title)
+        assertEquals(10, r.currentAction()?.minutes)
+        assertEquals(1, r.actions.count { it.status == ActionStatus.DROPPED })
+    }
+
+    @Test fun syncPlan_withSameValues_changesNothingImportant() {
+        val v = fullVault()
+        val r = Decisions.syncPlan(v, NOW + 1, "Build a UX portfolio", "Meaningful work", "2027-06-01", "Case study 1", "Finish research", "Write three findings", 15)
+        assertEquals(v.actions.size, r.actions.size)
+        assertEquals(v.milestones, r.milestones)
     }
 
     @Test fun removeMilestone_removesChildren() {
