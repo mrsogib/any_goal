@@ -26,11 +26,10 @@ fun Root(vm: MainViewModel) {
         }
     }
     val ready = ui.phase == Phase.READY
-    // During a session nothing but the session screen is shown.
-    val screen = if (ready && ui.lock > 0) Screen.INTENT else ui.screen
+    // While a lock is in force, nothing but the task screen is shown.
+    val screen = if (ready && ui.lock > 0) Screen.DUE else ui.screen
 
-    BackHandler(enabled = ready && screen == Screen.INTENT) { if (ui.lock == 0) vm.intentDismiss() }
-    BackHandler(enabled = ready && screen == Screen.MAIN && ui.isHome) { vm.openGrid() }
+    BackHandler(enabled = ready && screen == Screen.DUE) { if (ui.lock == 0) vm.closeDue() }
 
     Scaffold(snackbarHost = { SnackbarHost(snack) }) { inner ->
         Box(Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner).imePadding()) {
@@ -43,8 +42,7 @@ fun Root(vm: MainViewModel) {
                 Phase.LOCKED -> LockedScreen(vm)
                 Phase.RECOVER -> RecoverScreen(ui.recoverMessage, vm)
                 Phase.READY -> when (screen) {
-                    Screen.INTENT -> IntentScreen(ui, vm)
-                    Screen.GRID -> GridScreen(vm)
+                    Screen.DUE -> DueScreen(ui, vm)
                     Screen.MAIN -> MainScreen(ui, vm)
                 }
             }
@@ -60,8 +58,14 @@ fun Root(vm: MainViewModel) {
                     onCancel = { vm.cancelPending() },
                 )
             }
+            if (ui.startTaskId != null) {
+                StartLockDialog(
+                    initialMinutes = ui.vault?.settings?.lockMinutes ?: 60,
+                    onStart = { vm.confirmStart(it) },
+                    onCancel = { vm.cancelStart() },
+                )
+            }
             if (ui.emergency && ui.lock > 0) EmergencyDialog(onConfirm = { vm.confirmEmergency() }, onCancel = { vm.cancelEmergency() })
-            if (ui.permDialog) FocusSetupDialog(onClose = { vm.closePermDialog() }, onStartWithout = { vm.startWithoutLock() })
             if (ui.busy) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
         }
     }

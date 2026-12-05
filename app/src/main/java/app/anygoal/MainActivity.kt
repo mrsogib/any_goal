@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import app.anygoal.notify.DueLauncher
 import app.anygoal.ui.AnyGoalTheme
 import app.anygoal.ui.MainViewModel
 import app.anygoal.ui.Root
@@ -26,15 +27,19 @@ class MainActivity : ComponentActivity() {
         handle(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        DueLauncher.clear(this)
+    }
+
     private fun handle(i: Intent?) {
-        val home = i?.hasCategory(Intent.CATEGORY_HOME) == true
-        val manual = i?.getBooleanExtra(EXTRA_CHECKIN, false) == true
+        val due = i?.getBooleanExtra(EXTRA_DUE, false) == true
         val emergency = i?.getBooleanExtra(EXTRA_EMERGENCY, false) == true
-        vm.onLaunch(home, manual, emergency)
+        vm.onLaunch(due, emergency)
     }
 
     companion object {
-        const val EXTRA_CHECKIN = "app.anygoal.CHECKIN"
+        const val EXTRA_DUE = "app.anygoal.DUE"
         const val EXTRA_EMERGENCY = "app.anygoal.EMERGENCY"
     }
 }

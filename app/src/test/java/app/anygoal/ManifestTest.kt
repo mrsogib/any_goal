@@ -25,9 +25,4 @@ class ManifestTest {
         )
         assertTrue("Unexpected permissions: $perms", perms == expected)
     }
-
-    @Test fun canBeChosenAsHomeApp() {
-        val m = manifest()
-        assertTrue(m.contains("android.intent.category.HOME"))
-    }
 }

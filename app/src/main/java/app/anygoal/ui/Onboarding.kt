@@ -26,6 +26,8 @@ private val settingsSaver = Saver<UserSettings, String>(
     restore = { VaultCodec.json.decodeFromString(UserSettings.serializer(), it) },
 )
 
+val PLAN_DAYS = listOf(7, 14, 30, 60, 90, 180)
+
 @Composable
 fun OnboardingScreen(
     onFinish: (OnboardingData, Uri?, String?) -> Unit,
@@ -33,12 +35,9 @@ fun OnboardingScreen(
 ) {
     val ctx = LocalContext.current
     var step by rememberSaveable { mutableStateOf(0) }
-    var objective by rememberSaveable { mutableStateOf("") }
+    var title by rememberSaveable { mutableStateOf("") }
     var why by rememberSaveable { mutableStateOf("") }
-    var milestone by rememberSaveable { mutableStateOf("") }
-    var outcome by rememberSaveable { mutableStateOf("") }
-    var action by rememberSaveable { mutableStateOf("") }
-    var minutes by rememberSaveable { mutableStateOf(15) }
+    var days by rememberSaveable { mutableStateOf(30) }
     var settings by rememberSaveable(stateSaver = settingsSaver) { mutableStateOf(UserSettings()) }
     var encrypted by rememberSaveable { mutableStateOf(false) }
     var pass by remember { mutableStateOf("") }
@@ -70,27 +69,22 @@ fun OnboardingScreen(
         when (step) {
             0 -> {
                 Text("Any Goal", style = MaterialTheme.typography.displaySmall)
-                Text("One goal. One next step. Calm focus until it is done.", style = MaterialTheme.typography.titleMedium)
+                Text("Plan your goals day by day. Get gentle full-screen reminders until the work is done.", style = MaterialTheme.typography.titleMedium)
                 Hint("Everything stays on your phone, in a folder you choose. No internet access, no accounts, no tracking.")
                 BigButton("Get started", primary = true) { step = 1 }
                 BigButton("Restore existing data") { pickRestore.launch(null) }
             }
             1 -> {
-                Text("Your long-term goal", style = MaterialTheme.typography.headlineSmall)
-                Field("Long-term objective", objective, "objective", minLines = 2) { objective = it }
-                Field("Why it matters (optional)", why, "why", minLines = 2) { why = it }
+                Text("Your first goal", style = MaterialTheme.typography.headlineSmall)
+                Field("Goal", title, "goal_title", minLines = 2) { title = it }
+                Field("Why it matters (optional)", why, "goal_why", minLines = 2) { why = it }
+                Text("How many days is the plan?", style = MaterialTheme.typography.titleMedium)
+                ChoiceRow(PLAN_DAYS.map { "$it days" }, PLAN_DAYS.indexOf(days).coerceAtLeast(0), { days = PLAN_DAYS[it] })
+                Hint("You can add more goals later, and plan their tasks day by day.")
             }
             2 -> {
-                Text("Your first step", style = MaterialTheme.typography.headlineSmall)
-                Field("Current milestone", milestone, "milestone") { milestone = it }
-                Field("This week's outcome", outcome, "outcome") { outcome = it }
-                Field("Next concrete action", action, "action") { action = it }
-                MinutesRow(minutes) { minutes = it }
-                Hint("You can leave these empty. Any Goal will ask later.")
-            }
-            3 -> {
-                Text("Apps allowed during a session", style = MaterialTheme.typography.headlineSmall)
-                Hint("When you start a task, only these apps can be opened until you finish. You can change them anytime, but not during a session.")
+                Text("Apps you can use while working", style = MaterialTheme.typography.headlineSmall)
+                Hint("When you press Start on a task, only these apps can be opened until you finish. You can change them anytime, but not during a task.")
                 AppPicker(settings.allowedApps) { settings = settings.copy(allowedApps = it) }
             }
             else -> {
@@ -105,15 +99,14 @@ fun OnboardingScreen(
                 }
                 BigButton(if (folder == null) "Choose folder" else "Folder chosen. Tap to change", primary = folder == null) { pickFolder.launch(null) }
                 SwitchRow("Skip for now. My data will be lost if I uninstall.", skipFolder) { skipFolder = it }
-                Hint("You can set when Any Goal asks, and turn on focus lock, later in Settings.")
             }
         }
 
         if (step > 0) {
-            val last = step == 4
+            val last = step == 3
             val canNext = when (step) {
-                1 -> objective.isNotBlank()
-                4 -> storageOk
+                1 -> title.isNotBlank()
+                3 -> storageOk
                 else -> true
             }
             BigButton(if (last) "Finish" else "Next", primary = true, enabled = canNext) {
@@ -122,10 +115,7 @@ fun OnboardingScreen(
                 } else {
                     if (Build.VERSION.SDK_INT >= 33) notif.launch(Manifest.permission.POST_NOTIFICATIONS)
                     onFinish(
-                        OnboardingData(
-                            objective = objective, why = why, targetDate = null,
-                            milestone = milestone, outcome = outcome, action = action, minutes = minutes, settings = settings,
-                        ),
+                        OnboardingData(goalTitle = title, why = why, days = days, settings = settings),
                         folder?.let { Uri.parse(it) },
                         if (encrypted) pass else null,
                     )

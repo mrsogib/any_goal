@@ -2,7 +2,6 @@ package app.anygoal.ui
 
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -17,12 +16,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.anygoal.focus.FocusPermissions
 import kotlinx.coroutines.delay
-
-fun isDefaultHome(ctx: Context): Boolean {
-    val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-    val ri = ctx.packageManager.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY)
-    return ri?.activityInfo?.packageName == ctx.packageName
-}
 
 /** Changes every time the screen comes back (for example after the user visits Android settings). */
 @Composable
@@ -63,7 +56,6 @@ fun FocusSetupDialog(onClose: () -> Unit, onStartWithout: (() -> Unit)? = null) 
     val tick = rememberResumeTick()
     val overlay = remember(tick) { FocusPermissions.hasOverlay(ctx) }
     val usage = remember(tick) { FocusPermissions.hasUsage(ctx) }
-    val home = remember(tick) { isDefaultHome(ctx) }
     fun open(i: Intent) {
         try {
             ctx.startActivity(i)
@@ -82,7 +74,6 @@ fun FocusSetupDialog(onClose: () -> Unit, onStartWithout: (() -> Unit)? = null) 
                 )
                 StatusRow("Display over other apps", overlay) { open(FocusPermissions.overlayIntent(ctx)) }
                 StatusRow("Usage access", usage) { open(FocusPermissions.usageIntent()) }
-                StatusRow("Home app (recommended)", home) { open(Intent(Settings.ACTION_HOME_SETTINGS)) }
                 if (onStartWithout != null) BigButton("Start without lock this time", onClick = onStartWithout)
             }
         },
@@ -102,8 +93,36 @@ fun EmergencyDialog(onConfirm: () -> Unit, onCancel: () -> Unit) {
     AlertDialog(
         onDismissRequest = onCancel,
         title = { Text("Leave early?") },
-        text = { Text("This ends your session without finishing the task. It is noted in History, without judgment.") },
+        text = { Text("This ends your task session without finishing. It is noted without judgment, and reminders pause for 30 minutes.") },
         confirmButton = { TextButton(onClick = onConfirm, enabled = secs == 0) { Text(if (secs > 0) "Leave early ($secs)" else "Leave early") } },
         dismissButton = { TextButton(onClick = onCancel) { Text("Stay") } },
     )
+}
+
+/** Asked at Start: how long may the lock stay on if you forget to press Finish? */
+@Composable
+fun StartLockDialog(initialMinutes: Int, onStart: (Int) -> Unit, onCancel: () -> Unit) {
+    val ctx = LocalContext.current
+    val tick = rememberResumeTick()
+    val ready = remember(tick) { FocusPermissions.canEnforce(ctx) }
+    val options = listOf(30, 60, 120)
+    var sel by remember { mutableStateOf(options.indexOf(initialMinutes).coerceAtLeast(0)) }
+    var setup by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Start this task") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("If you forget to press Finish, how long may the lock stay on? Only your chosen apps open until then.")
+                ChoiceRow(listOf("30 min", "1 hour", "2 hours"), sel, { sel = it })
+                if (!ready) {
+                    Hint("Lock is off because two permissions are missing. The task still starts.")
+                    TextButton(onClick = { setup = true }) { Text("Turn on lock") }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onStart(options[sel]) }) { Text("Start") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
+    )
+    if (setup) FocusSetupDialog(onClose = { setup = false })
 }

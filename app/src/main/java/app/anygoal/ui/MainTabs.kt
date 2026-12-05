@@ -6,8 +6,6 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -15,49 +13,41 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import app.anygoal.data.VAULT_FILE
 import app.anygoal.data.takeTree
 import app.anygoal.engine.Decisions
+import app.anygoal.engine.Planner
+import app.anygoal.engine.Slots
 import app.anygoal.focus.AllowList
 import app.anygoal.focus.FocusPermissions
 import app.anygoal.model.*
-import java.time.Instant
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private val TITLES = listOf("Today", "Plan", "Settings")
+private val TITLES = listOf("Today", "My Goals", "Settings")
 
 @Composable
 fun MainScreen(ui: UiState, vm: MainViewModel) {
     val v = ui.vault ?: return
-    var history by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        if (history) {
-            TextButton(onClick = { history = false }, modifier = Modifier.heightIn(min = 56.dp).padding(horizontal = 8.dp)) { Text("Back") }
-            Box(Modifier.weight(1f)) { HistoryTab(v) }
-        } else {
-            TabRow(selectedTabIndex = ui.tab.coerceIn(0, 2)) {
-                TITLES.forEachIndexed { i, t ->
-                    Tab(selected = ui.tab == i, onClick = { vm.setTab(i) }, text = { Text(t) }, modifier = Modifier.heightIn(min = 56.dp))
-                }
+        TabRow(selectedTabIndex = ui.tab.coerceIn(0, 2)) {
+            TITLES.forEachIndexed { i, t ->
+                Tab(selected = ui.tab == i, onClick = { vm.setTab(i) }, text = { Text(t) }, modifier = Modifier.heightIn(min = 56.dp))
             }
-            Box(Modifier.weight(1f)) {
-                when (ui.tab) {
-                    0 -> TodayTab(v, vm) { history = true }
-                    1 -> PlanTab(v, vm)
-                    else -> SettingsTab(ui, v, vm)
-                }
-            }
-            if (ui.isHome) {
-                TextButton(onClick = { vm.openGrid() }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Back to home screen") }
+        }
+        Box(Modifier.weight(1f)) {
+            when (ui.tab) {
+                0 -> TodayTab(v, vm)
+                1 -> PlanTab(v, vm)
+                else -> SettingsTab(ui, v, vm)
             }
         }
     }
 }
 
 @Composable
-private fun TabColumn(content: @Composable ColumnScope.() -> Unit) {
+internal fun TabColumn(content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -74,100 +64,126 @@ private fun InfoLine(label: String, value: String?) {
     }
 }
 
+/** One task in a list. Overdue and moved tasks use a different colour and show the date they were due. */
 @Composable
-fun TodayTab(v: Vault, vm: MainViewModel, onHistory: () -> Unit) {
+fun TaskLine(v: Vault, t: Task, todayStr: String, onDone: (() -> Unit)?, onRemove: (() -> Unit)? = null) {
+    val goal = v.goals.firstOrNull { it.id == t.goalId }
+    val done = t.status == TaskStatus.DONE
+    val late = !done && (t.date < todayStr || t.rescheduled)
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                t.title, style = MaterialTheme.typography.bodyLarge,
+                textDecoration = if (done) TextDecoration.LineThrough else null,
+            )
+            val info = buildString {
+                append(goal?.title ?: "")
+                if (late) append("  ·  Due ${t.originalDate}")
+                if (t.status == TaskStatus.STARTED) append("  ·  In progress")
+                if (done) append("  ·  Done")
+            }
+            Text(info, style = MaterialTheme.typography.labelMedium, color = if (late) overdueColor() else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (!done) onDone?.let { TextButton(onClick = it, modifier = Modifier.heightIn(min = 48.dp)) { Text("Done") } }
+        onRemove?.let { TextButton(onClick = it, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove") } }
+    }
+}
+
+@Composable
+fun GoalProgress(v: Vault, g: Goal) {
+    val (done, total) = Planner.progress(v, g.id)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(g.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Text("$done of $total", style = MaterialTheme.typography.labelLarge)
+        }
+        LinearProgressIndicator(progress = { if (total == 0) 0f else done.toFloat() / total }, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+fun TodayTab(v: Vault, vm: MainViewModel) {
     val ctx = LocalContext.current
     val tick = rememberResumeTick()
-    val home = remember(tick) { isDefaultHome(ctx) }
     val ready = remember(tick) { FocusPermissions.canEnforce(ctx) }
     var setup by remember { mutableStateOf(false) }
-    val action = v.currentAction()
+    var review by remember { mutableStateOf(false) }
+    val now = System.currentTimeMillis()
+    val today = Planner.dateOf(now)
+    val todayStr = today.toString()
+    val todayTasks = Planner.tasksOn(v, todayStr)
+    val overdue = Planner.overdue(v, now)
+    val fmt = remember { DateTimeFormatter.ofPattern("EEEE, d MMMM") }
     TabColumn {
-        Text(v.objective?.title ?: "", style = MaterialTheme.typography.headlineSmall)
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                InfoLine("Milestone", v.currentMilestone()?.title)
-                InfoLine("This week", v.currentOutcome()?.title)
-                InfoLine("Next move", action?.let { "${it.title}  (${it.minutes} min)" })
-                if (v.objective?.paused == true) Text("This objective is paused.")
+        Text(today.format(fmt), style = MaterialTheme.typography.headlineSmall)
+        if (v.goals.isEmpty()) Hint("Add your first goal in My Goals.")
+        if (overdue.isNotEmpty()) {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = overdueContainer())) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${overdue.size} overdue", style = MaterialTheme.typography.titleMedium, color = overdueColor())
+                    Hint("Oldest was due ${overdue.first().originalDate}. Any Goal can suggest free gaps for them.")
+                    BigButton("Review and reschedule") { review = true }
+                }
             }
         }
-        BigButton("Check in", primary = true) { vm.manualCheckIn() }
-        if (!home || !ready) {
-            Hint("Finish setup so Any Goal can show up when you go Home and keep your chosen apps only.")
-            BigButton("Set up focus lock") { setup = true }
+        BigButton("Commit The Session", primary = true) { vm.showDue(true) }
+        SectionTitle("ToDo")
+        if (todayTasks.isEmpty()) Hint("No tasks today.")
+        Slots.ALL.forEach { slot ->
+            val list = todayTasks.filter { it.slot == slot }
+            if (list.isNotEmpty()) {
+                val m = Slots.minute(v.settings, slot)
+                Text("${Slots.label(slot)}  ·  %02d:%02d".format(m / 60, m % 60), style = MaterialTheme.typography.labelLarge)
+                list.forEach { t -> TaskLine(v, t, todayStr, onDone = { vm.change { x, n -> Decisions.finishTask(x, n, t.id) } }) }
+            }
         }
-        TextButton(onClick = onHistory, modifier = Modifier.heightIn(min = 48.dp)) { Text("History") }
+        if (v.goals.isNotEmpty()) {
+            SectionTitle("Progress")
+            v.goals.forEach { GoalProgress(v, it) }
+        }
+        if (!ready) {
+            Hint("Turn on the lock so only your chosen apps open while a task runs.")
+            BigButton("Turn on lock") { setup = true }
+        }
     }
+    if (review) ProposalsDialog(v, vm) { review = false }
     if (setup) FocusSetupDialog(onClose = { setup = false })
 }
 
 @Composable
-fun PlanTab(v: Vault, vm: MainViewModel) {
-    val o = v.objective ?: return
-    val m = v.currentMilestone()
-    val w = v.currentOutcome()
-    val a = v.currentAction()
-    var obj by remember(o.id) { mutableStateOf(o.title) }
-    var why by remember(o.id) { mutableStateOf(o.why) }
-    var date by remember(o.id) { mutableStateOf(o.targetDate ?: "") }
-    var ms by remember(m?.id) { mutableStateOf(m?.title ?: "") }
-    var oc by remember(w?.id) { mutableStateOf(w?.title ?: "") }
-    var ac by remember(a?.id) { mutableStateOf(a?.title ?: "") }
-    var min by remember(a?.id) { mutableStateOf(a?.minutes ?: 15) }
-    TabColumn {
-        Field("Long-term objective", obj, "obj_title", minLines = 2) { obj = it }
-        Field("Why it matters", why, "obj_why", minLines = 2) { why = it }
-        Field("Current milestone", ms, "milestone_edit") { ms = it }
-        Field("This week's outcome", oc, "outcome_edit") { oc = it }
-        Field("Next action", ac, "action_edit") { ac = it }
-        MinutesRow(min) { min = it }
-        BigButton("Save", primary = true, enabled = obj.isNotBlank()) {
-            vm.change { x, n -> Decisions.syncPlan(x, n, obj, why, date, ms, oc, ac, min) }
-        }
-        Collapsible("More") {
-            Field("Target date (optional, YYYY-MM-DD)", date, "obj_date") { date = it }
-            if (m != null) BigButton("Milestone is done") { vm.change { x, n -> Decisions.finishMilestone(x, n, m.id) } }
-            if (w != null) BigButton("This week's outcome is done") { vm.change { x, n -> Decisions.finishOutcome(x, n, w.id) } }
-            if (o.paused) BigButton("Resume this objective") { vm.change { x, n -> Decisions.resume(x, n) } }
-            else BigButton("Pause this objective") { vm.change { x, n -> Decisions.pause(x, n) } }
-        }
-    }
-}
-
-private fun label(d: Decision) = when (d) {
-    Decision.START -> "Started a task session"
-    Decision.DONE -> "Finished an action"
-    Decision.SMALLER -> "Made an action smaller or clearer"
-    Decision.PLAN -> "Planned"
-    Decision.SCHEDULE -> "Scheduled for later"
-    Decision.REST -> "Took an intentional rest"
-    Decision.NOT_TODAY -> "Chose not today"
-    Decision.DISMISS -> "Not now"
-    Decision.PAUSE -> "Paused the objective"
-    Decision.RESUME -> "Resumed the objective"
-    Decision.NOTE -> "Added a note"
-    Decision.STOP -> "Dropped an action"
-    Decision.EMERGENCY -> "Left early (emergency exit)"
-}
-
-@Composable
-fun HistoryTab(v: Vault) {
-    val fmt = remember { DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm") }
-    val zone = remember { ZoneId.systemDefault() }
-    if (v.checkIns.isEmpty()) {
-        TabColumn { Text("Nothing here yet. Your sessions and choices will appear here, newest first.") }
-        return
-    }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(v.checkIns.reversed(), key = { it.id }) { c ->
-            Column {
-                Text(fmt.format(Instant.ofEpochMilli(c.at).atZone(zone)), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(label(c.decision), style = MaterialTheme.typography.bodyLarge)
-                if (!c.note.isNullOrBlank()) Text(c.note, style = MaterialTheme.typography.bodyMedium)
+private fun ProposalsDialog(v: Vault, vm: MainViewModel, onClose: () -> Unit) {
+    val props = remember(v) { Planner.proposals(v, System.currentTimeMillis()) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Overdue tasks") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (props.isEmpty()) {
+                    Text("No free gap was found before the plans end. Open the goal in My Goals and add days, or edit the tasks.")
+                } else {
+                    props.forEach { p ->
+                        val t = v.tasks.firstOrNull { it.id == p.taskId }
+                        if (t != null) {
+                            Column {
+                                Text(t.title, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    "Due ${t.originalDate}  →  ${p.date}, ${Slots.label(p.slot)}",
+                                    style = MaterialTheme.typography.labelMedium, color = overdueColor(),
+                                )
+                                TextButton(onClick = { vm.change { x, n -> Decisions.moveTask(x, n, p.taskId, p.date, p.slot) } }) { Text("Confirm") }
+                            }
+                        }
+                    }
+                }
             }
-        }
-    }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (props.size > 1) vm.change { x, n -> props.fold(x) { acc, p -> Decisions.moveTask(acc, n, p.taskId, p.date, p.slot) } } else onClose()
+            }) { Text(if (props.size > 1) "Confirm all" else "Close") }
+        },
+        dismissButton = { if (props.size > 1) TextButton(onClick = onClose) { Text("Close") } },
+    )
 }
 
 @Composable
@@ -175,27 +191,29 @@ fun SettingsTab(ui: UiState, v: Vault, vm: MainViewModel) {
     val ctx = LocalContext.current
     val s = v.settings
     val notif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    val byp = listOf(15, 30, 60, 120)
     var setup by remember { mutableStateOf(false) }
     val tick = rememberResumeTick()
     val ready = remember(tick) { FocusPermissions.canEnforce(ctx) }
+    val repeats = listOf(10, 15)
     TabColumn {
-        Collapsible("Focus apps and lock") {
-            Hint(if (ready) "Focus lock is on." else "Focus lock needs two Android permissions.")
-            BigButton(if (ready) "Review permissions" else "Turn on focus lock") { setup = true }
+        Collapsible("Allowed Apps in Session") {
+            Hint(if (ready) "Lock is on." else "The lock needs two Android permissions.")
+            BigButton(if (ready) "Review permissions" else "Turn on lock") { setup = true }
             AppPicker(s.allowedApps) { list ->
                 vm.updateSettings { it.copy(allowedApps = AllowList.normalize(list, FocusPermissions.phonePackage(ctx))) }
             }
         }
-        Collapsible("When Any Goal asks") {
-            TriggerEditor(s) { n -> vm.updateSettings { n } }
+        Collapsible("Reminders") {
+            SwitchRow("Show tasks right after unlock (small always-on notification)", s.unlockWatcher) { on -> vm.updateSettings { it.copy(unlockWatcher = on) } }
+            Hint("If you have not started, remind me again every:")
+            ChoiceRow(repeats.map { "$it min" }, repeats.indexOf(s.repeatMinutes).coerceAtLeast(0), { i -> vm.updateSettings { it.copy(repeatMinutes = repeats[i]) } })
+            TimeButton("Morning starts", s.morningMin) { m -> vm.updateSettings { it.copy(morningMin = m) } }
+            TimeButton("Afternoon starts", s.afternoonMin) { m -> vm.updateSettings { it.copy(afternoonMin = m) } }
+            TimeButton("Evening starts", s.eveningMin) { m -> vm.updateSettings { it.copy(eveningMin = m) } }
             QuietEditor(s) { n -> vm.updateSettings { n } }
-            SwitchRow("Skip prompts for today", v.state.skipUntil > System.currentTimeMillis()) { vm.setSkipToday(it) }
-            Hint("After an emergency exit or Not now, stay quiet for:")
-            ChoiceRow(byp.map { "$it min" }, byp.indexOf(s.bypassCooldownMinutes).coerceAtLeast(0), { i -> vm.updateSettings { it.copy(bypassCooldownMinutes = byp[i]) } })
-            if (Build.VERSION.SDK_INT >= 33) BigButton("Allow reminder notifications") { notif.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            if (Build.VERSION.SDK_INT >= 33) BigButton("Allow notifications") { notif.launch(Manifest.permission.POST_NOTIFICATIONS) }
         }
-        Collapsible("Data and privacy") { PrivacySection(ui, vm) }
+        Collapsible("Data and Backups") { PrivacySection(ui, vm) }
     }
     if (setup) FocusSetupDialog(onClose = { setup = false })
 }

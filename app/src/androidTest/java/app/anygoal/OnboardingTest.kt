@@ -19,15 +19,15 @@ class OnboardingTest {
     @get:Rule val rule = createComposeRule()
 
     @Test
-    fun creatingAnObjective_unlocksNextAndShowsPlanStep() {
+    fun creatingAGoal_unlocksNext_andShowsTheAppsStep() {
         rule.setContent { AnyGoalTheme { OnboardingScreen(onFinish = { _, _, _ -> }, onRestore = { }) } }
 
         rule.onNodeWithText("Get started").performClick()
         rule.onNodeWithText("Next").assertIsNotEnabled()
 
-        rule.onNodeWithTag("objective").performTextInput("Build a UX portfolio")
+        rule.onNodeWithTag("goal_title").performTextInput("Learn calculus")
         rule.onNodeWithText("Next").performClick()
 
-        rule.onNodeWithTag("milestone").assertIsDisplayed()
+        rule.onNodeWithText("Apps you can use while working").assertIsDisplayed()
     }
 }

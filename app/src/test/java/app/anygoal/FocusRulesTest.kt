@@ -15,6 +15,12 @@ class FocusRulesTest {
     @Test fun runningLock_isInForce() =
         assertEquals(LockRules.RUNNING, LockRules.effective(LockRules.RUNNING, NOW, NOW + 30 * min))
 
+    @Test fun runningLock_endsAtTheTimeYouChose() {
+        val ends = NOW + 60 * min
+        assertEquals(LockRules.RUNNING, LockRules.effective(LockRules.RUNNING, NOW, NOW + 59 * min, ends))
+        assertEquals(LockRules.NONE, LockRules.effective(LockRules.RUNNING, NOW, NOW + 61 * min, ends))
+    }
+
     @Test fun neverStartedGate_endsByItself() {
         assertEquals(LockRules.GATE, LockRules.effective(LockRules.GATE, NOW, NOW + 10 * min))
         assertEquals(LockRules.NONE, LockRules.effective(LockRules.GATE, NOW, NOW + 21 * min))

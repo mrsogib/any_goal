@@ -6,6 +6,7 @@ import androidx.documentfile.provider.DocumentFile
 import app.anygoal.data.VaultCodec.VaultKey
 import app.anygoal.model.Vault
 import app.anygoal.notify.ReminderScheduler
+import app.anygoal.notify.WatcherService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -192,5 +193,6 @@ class VaultRepository(private val ctx: Context) {
         prefs.edit().clear().commit()
         key = null
         ReminderScheduler.cancel(ctx)
+        WatcherService.sync(ctx, false)
     }
 }

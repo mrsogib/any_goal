@@ -120,7 +120,7 @@ class FocusService : Service() {
             val title = TextView(this).apply { text = "Finish your task first"; textSize = 26f; setTextColor(Color.WHITE); gravity = Gravity.CENTER }
             val time = TextView(this).apply { textSize = 18f; setTextColor(0xFFB4BCCB.toInt()); gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(24)) }
             val back = Button(this).apply { text = "Back to my task"; minHeight = dp(56); setOnClickListener { openApp(false) } }
-            val exit = Button(this).apply { text = "Emergency exit"; minHeight = dp(56); setOnClickListener { openApp(true) } }
+            val exit = Button(this).apply { text = "Please Don't Quit"; minHeight = dp(56); setOnClickListener { openApp(true) } }
             val lpBtn = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
             root.addView(title)
             root.addView(time)
@@ -164,11 +164,11 @@ class FocusService : Service() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val exit = Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_notification), "Emergency exit", pi(11, true)).build()
+        val exit = Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_notification), "Please Don't Quit", pi(11, true)).build()
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Any Goal focus session")
-            .setContentText("Only your chosen apps are open. Finish your task, or use Emergency exit.")
+            .setContentTitle("Any Goal task session")
+            .setContentText("Only your chosen apps are open. Finish your task, or use Please Don't Quit.")
             .setContentIntent(pi(10, false))
             .addAction(exit)
             .setOngoing(true)

@@ -10,7 +10,7 @@ class VaultCodecTest {
 
     private fun sample(): Vault {
         val v = fullVault()
-        return v.copy(objective = v.objective?.copy(title = "Build a UX portfolio: 日本語 & \"quotes\""))
+        return v.copy(goals = v.goals.map { it.copy(title = "Learn 微積分 & \"limits\"") })
     }
 
     @Test fun standard_roundTrip() {
@@ -27,7 +27,7 @@ class VaultCodecTest {
     }
 
     @Test fun newerSchema_isRejectedSafely() {
-        val text = VaultCodec.encodeStandard(sample(), 1L).replaceFirst("\"schemaVersion\": 1", "\"schemaVersion\": 99")
+        val text = VaultCodec.encodeStandard(sample(), 1L).replaceFirst("\"schemaVersion\": 2", "\"schemaVersion\": 99")
         val e = assertThrowsVault { VaultCodec.decode(text, null) }
         assertTrue(e.message!!.contains("newer version"))
     }
@@ -37,12 +37,25 @@ class VaultCodecTest {
         assertThrowsVault { VaultCodec.decode("{\"format\":\"something-else\"}", null) }
     }
 
+    @Test fun oldVersionOneFile_isConvertedToAGoalAndTask() {
+        val legacy = """{"format":"anygoal-vault","schemaVersion":1,"encrypted":false,"exportedAt":1,"data":{
+            "meta":{"schemaVersion":1,"createdAt":1,"updatedAt":1},
+            "objective":{"id":"x","title":"Old goal","why":"because","createdAt":1,"updatedAt":1},
+            "actions":[
+              {"id":"a","outcomeId":"o","title":"Old open action","status":"ACTIVE","createdAt":1,"updatedAt":1},
+              {"id":"b","outcomeId":"o","title":"Dropped one","status":"DROPPED","createdAt":1,"updatedAt":1}]}}"""
+        val v = VaultCodec.decode(legacy, null)
+        assertEquals(SCHEMA_VERSION, v.meta.schemaVersion)
+        assertEquals("Old goal", v.goals.single().title)
+        assertEquals(listOf("Old open action"), v.tasks.map { it.title })
+    }
+
     @Test fun encrypted_roundTrip() {
         val v = sample()
         val key = VaultCodec.deriveKey("correct horse battery".toCharArray(), iterations = fast)
         val text = VaultCodec.encodeEncrypted(v, key, 1L)
         assertTrue(VaultCodec.isEncrypted(text))
-        assertFalse("plaintext must not appear", text.contains("UX portfolio"))
+        assertFalse("plaintext must not appear", text.contains("calculus") || text.contains("limits"))
         assertEquals(v, VaultCodec.decode(text, "correct horse battery".toCharArray()))
         assertEquals(v, VaultCodec.decryptWithKey(text, key))
     }

@@ -9,10 +9,11 @@ object LockRules {
     const val GATE_MS = 20L * 60_000L    // safety: a lock that was never started ends after 20 minutes
 
     /** Returns the lock phase that is really in force at [now]. Locks always fail open (they end by themselves). */
-    fun effective(phase: Int, startedAt: Long, now: Long): Int {
+    fun effective(phase: Int, startedAt: Long, now: Long, endsAt: Long = 0): Int {
         if (phase == NONE) return NONE
         if (now - startedAt > MAX_MS) return NONE
         if (phase == GATE && now - startedAt > GATE_MS) return NONE
+        if (phase == RUNNING && endsAt > 0 && now > endsAt) return NONE // the lock length you chose at Start
         return phase
     }
 }

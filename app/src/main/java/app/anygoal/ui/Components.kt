@@ -117,26 +117,6 @@ fun PassphraseDialog(title: String, onSubmit: (String) -> Unit, onCancel: () -> 
 }
 
 @Composable
-fun TriggerEditor(s: UserSettings, onChange: (UserSettings) -> Unit) {
-    val auto = !s.manualOnly
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        SwitchRow("First time I open the launcher each day", s.triggerFirstOpen && auto) {
-            onChange(s.copy(triggerFirstOpen = it, manualOnly = false))
-        }
-        SwitchRow("Every few hours", s.triggerEveryN && auto) { onChange(s.copy(triggerEveryN = it, manualOnly = false)) }
-        if (s.triggerEveryN && auto) {
-            val hs = listOf(1, 2, 3, 4, 6, 8, 12)
-            ChoiceRow(hs.map { "${it}h" }, hs.indexOf(s.everyNHours).coerceAtLeast(0), { onChange(s.copy(everyNHours = hs[it])) })
-        }
-        SwitchRow("Before my focus time", s.triggerFocus && auto) { onChange(s.copy(triggerFocus = it, manualOnly = false)) }
-        if (s.triggerFocus && auto) TimeButton("Focus time", s.focusMinutes) { onChange(s.copy(focusMinutes = it)) }
-        SwitchRow("Evening review", s.triggerEvening && auto) { onChange(s.copy(triggerEvening = it, manualOnly = false)) }
-        if (s.triggerEvening && auto) TimeButton("Review time", s.eveningMinutes) { onChange(s.copy(eveningMinutes = it)) }
-        SwitchRow("Manual only (no automatic prompts)", s.manualOnly) { onChange(s.copy(manualOnly = it)) }
-    }
-}
-
-@Composable
 fun QuietEditor(s: UserSettings, onChange: (UserSettings) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         SwitchRow("Quiet hours (no prompts)", s.quietEnabled) { onChange(s.copy(quietEnabled = it)) }

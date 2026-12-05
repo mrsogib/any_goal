@@ -4,64 +4,75 @@ import app.anygoal.engine.Decisions
 import app.anygoal.model.*
 import org.junit.Assert.*
 import org.junit.Test
+import java.time.LocalDate
 
 class DecisionsTest {
-    @Test fun onboarding_buildsFullPlan() {
-        val v = fullVault()
-        assertEquals("Build a UX portfolio", v.objective?.title)
-        assertEquals("Case study 1", v.currentMilestone()?.title)
-        assertEquals("Finish research", v.currentOutcome()?.title)
-        assertEquals("Write three findings", v.currentAction()?.title)
+    @Test fun later_isLimitedToTwoPerTask() {
+        var v = fullVault()
+        val id = v.taskByTitle("Read chapter 1").id
+        v = Decisions.later(v, NOW, id, 30, 2)
+        v = Decisions.later(v, NOW + 1, id, 30, 2)
+        val third = Decisions.later(v, NOW + 2, id, 30, 2)
+        assertEquals(2, third.taskByTitle("Read chapter 1").laterCount)
+        assertEquals(v, third)
     }
 
-    @Test fun complete_marksDoneAndLogs() {
-        val v = Decisions.complete(fullVault(), NOW + 5)
-        assertNull(v.currentAction())
-        assertEquals(Decision.DONE, v.checkIns.last().decision)
+    @Test fun startAndFinish_changeStatusAndLog() {
+        var v = fullVault()
+        val id = v.taskByTitle("Read chapter 1").id
+        v = Decisions.startTask(v, NOW, id)
+        assertEquals(TaskStatus.STARTED, v.taskByTitle("Read chapter 1").status)
+        v = Decisions.finishTask(v, NOW + 5, id)
+        assertEquals(TaskStatus.DONE, v.taskByTitle("Read chapter 1").status)
+        assertEquals(listOf(Decision.START, Decision.DONE), v.checkIns.map { it.decision })
     }
 
-    @Test fun schedule_and_notToday_countAsPostponements() {
-        var v = Decisions.schedule(fullVault(), NOW, NOW + 1000)
-        v = Decisions.notToday(v, NOW)
-        assertEquals(2, v.currentAction()?.postponeCount)
+    @Test fun moveTask_keepsOriginalDueDate_andMarksRescheduled() {
+        var v = fullVault()
+        v = Decisions.addTask(v, NOW, v.goals[0].id, "Missed", "2026-12-03", Slot.MORNING)
+        val id = v.taskByTitle("Missed").id
+        v = Decisions.moveTask(v, NOW, id, "2026-12-07", Slot.MIDDAY)
+        val t = v.taskByTitle("Missed")
+        assertEquals("2026-12-07", t.date)
+        assertEquals("2026-12-03", t.originalDate)
+        assertTrue(t.rescheduled)
+        assertEquals(TaskStatus.PENDING, t.status)
     }
 
-    @Test fun rewrite_resetsPostponements() {
-        var v = Decisions.notToday(fullVault(), NOW)
-        v = Decisions.rewrite(v, NOW, "Open the notes", 5)
-        assertEquals(0, v.currentAction()?.postponeCount)
-        assertEquals(5, v.currentAction()?.minutes)
+    @Test fun repeatRoutine_neverPassesTheLastDayOfThePlan() {
+        val v = Decisions.fromOnboarding(OnboardingData("G", "", 5, UserSettings()), NOW, LocalDate.of(2026, 12, 1))
+        val (nv, added) = Decisions.repeatRoutine(v, NOW, v.goals[0].id, "Walk", Slot.EVENING, LocalDate.of(2026, 12, 3), 30)
+        assertEquals(3, added) // 3, 4 and 5 December
+        assertEquals(3, nv.tasks.size)
     }
 
-    @Test fun emergencyExit_isLoggedWithoutJudgment_andQuietsPrompts() {
-        val before = fullVault()
-        val after = Decisions.emergencyExit(before, NOW)
+    @Test fun splitSteps_twoPerDay_usesMorningThenEvening() {
+        val v = Decisions.fromOnboarding(OnboardingData("G", "", 30, UserSettings()), NOW, LocalDate.of(2026, 12, 1))
+        val (nv, added) = Decisions.splitSteps(v, NOW, v.goals[0].id, listOf("a", "b", "c", "", "d"), LocalDate.of(2026, 12, 5), 2)
+        assertEquals(4, added)
+        assertEquals(listOf("2026-12-05", "2026-12-05", "2026-12-06", "2026-12-06"), nv.tasks.map { it.date })
+        assertEquals(listOf(Slot.MORNING, Slot.EVENING, Slot.MORNING, Slot.EVENING), nv.tasks.map { it.slot })
+    }
+
+    @Test fun emergencyExit_isLogged_andPausesReminders() {
+        val after = Decisions.emergencyExit(fullVault(), NOW)
         assertEquals(Decision.EMERGENCY, after.checkIns.last().decision)
-        assertTrue(after.state.bypassUntil > NOW)
+        assertEquals(NOW + 30 * 60_000L, after.state.bypassUntil)
     }
 
-    @Test fun syncPlan_editsInPlace_andReplacesAction() {
+    @Test fun deleteGoal_removesItsTasks() {
         val v = fullVault()
-        val r = Decisions.syncPlan(v, NOW + 1, "New objective", "why", null, "Case study 2", "Draft outline", "Open notes", 10)
-        assertEquals("New objective", r.objective?.title)
-        assertEquals(1, r.milestones.size)
-        assertEquals("Case study 2", r.currentMilestone()?.title)
-        assertEquals("Draft outline", r.currentOutcome()?.title)
-        assertEquals("Open notes", r.currentAction()?.title)
-        assertEquals(10, r.currentAction()?.minutes)
-        assertEquals(1, r.actions.count { it.status == ActionStatus.DROPPED })
+        val r = Decisions.deleteGoal(v, v.goals[0].id)
+        assertTrue(r.goals.isEmpty() && r.tasks.isEmpty())
     }
 
-    @Test fun syncPlan_withSameValues_changesNothingImportant() {
-        val v = fullVault()
-        val r = Decisions.syncPlan(v, NOW + 1, "Build a UX portfolio", "Meaningful work", "2027-06-01", "Case study 1", "Finish research", "Write three findings", 15)
-        assertEquals(v.actions.size, r.actions.size)
-        assertEquals(v.milestones, r.milestones)
+    @Test fun planLength_isCappedAtSixMonths() {
+        val v = Decisions.addGoal(Vault.empty(NOW), NOW, "Long", "", "2026-12-01", 999)
+        assertEquals(MAX_PLAN_DAYS, v.goals[0].days)
     }
 
-    @Test fun removeMilestone_removesChildren() {
+    @Test fun blankTitles_areIgnored() {
         val v = fullVault()
-        val r = Decisions.removeMilestone(v, v.currentMilestone()!!.id)
-        assertTrue(r.milestones.isEmpty() && r.outcomes.isEmpty() && r.actions.none { it.status == ActionStatus.ACTIVE })
+        assertEquals(v, Decisions.addTask(v, NOW, v.goals[0].id, "  ", TODAY, Slot.MORNING))
     }
 }

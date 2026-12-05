@@ -5,8 +5,10 @@ import android.content.Intent
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import app.anygoal.model.Mirror
+import app.anygoal.model.MirrorTask
+import app.anygoal.model.TaskStatus
 import app.anygoal.model.Vault
-import app.anygoal.model.currentAction
+import java.time.LocalDate
 import java.io.File
 
 const val VAULT_FILE = "anygoal-vault.json"
@@ -115,12 +117,13 @@ object MirrorStore {
 
     fun update(ctx: Context, v: Vault) {
         val old = read(ctx)
-        write(
-            ctx,
-            Mirror(
-                settings = v.settings, state = v.state, scheduledAt = v.currentAction()?.scheduledFor,
-                paused = v.objective?.paused == true, lastReminderAt = old?.lastReminderAt ?: 0,
-            ),
-        )
+        val from = LocalDate.now().minusDays(1).toString()
+        val tasks = v.tasks.filter { it.status != TaskStatus.DONE && it.date >= from }
+            .map { MirrorTask(it.id, it.date, it.slot, it.snoozeUntil, it.status == TaskStatus.STARTED) }
+        write(ctx, Mirror(settings = v.settings, state = v.state, tasks = tasks, lastReminderAt = old?.lastReminderAt ?: 0))
+    }
+
+    fun clear(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY).apply()
     }
 }

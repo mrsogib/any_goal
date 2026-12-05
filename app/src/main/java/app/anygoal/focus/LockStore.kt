@@ -10,7 +10,7 @@ object LockStore {
 
     fun phase(ctx: Context, now: Long = System.currentTimeMillis()): Int {
         val raw = p(ctx).getInt("phase", 0)
-        val eff = LockRules.effective(raw, p(ctx).getLong("startedAt", 0), now)
+        val eff = LockRules.effective(raw, p(ctx).getLong("startedAt", 0), now, p(ctx).getLong("endsAt", 0))
         if (raw != 0 && eff == 0) p(ctx).edit().clear().apply()
         return eff
     }

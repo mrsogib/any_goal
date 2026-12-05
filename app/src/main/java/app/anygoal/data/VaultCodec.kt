@@ -4,6 +4,13 @@ import app.anygoal.model.*
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import java.time.LocalDate
 import java.security.GeneralSecurityException
 import java.security.SecureRandom
 import java.util.Base64
@@ -35,7 +42,7 @@ object VaultCodec {
         val schemaVersion: Int = SCHEMA_VERSION,
         val encrypted: Boolean = false,
         val exportedAt: Long = 0,
-        val data: Vault? = null,
+        val data: JsonElement? = null,
         val kdf: String? = null,
         val iterations: Int? = null,
         val salt: String? = null,
@@ -64,7 +71,7 @@ object VaultCodec {
     }
 
     fun encodeStandard(v: Vault, now: Long = System.currentTimeMillis()): String =
-        json.encodeToString(Envelope.serializer(), Envelope(encrypted = false, exportedAt = now, data = v))
+        json.encodeToString(Envelope.serializer(), Envelope(encrypted = false, exportedAt = now, data = json.encodeToJsonElement(Vault.serializer(), v)))
 
     fun encodeEncrypted(v: Vault, key: VaultKey, now: Long = System.currentTimeMillis()): String {
         val plain = json.encodeToString(Vault.serializer(), v).toByteArray(Charsets.UTF_8)
@@ -109,7 +116,7 @@ object VaultCodec {
 
     fun decode(text: String, pass: CharArray?): Vault {
         val env = parse(text)
-        if (!env.encrypted) return migrate(env.data ?: throw VaultException("The vault file contains no data."))
+        if (!env.encrypted) return fromElement(env.data ?: throw VaultException("The vault file contains no data."))
         if (pass == null) throw VaultException("A passphrase is required.")
         return decodeEncrypted(text, pass).first
     }
@@ -136,13 +143,46 @@ object VaultCodec {
         } catch (e: GeneralSecurityException) {
             throw VaultException("Wrong passphrase, or the file was changed or damaged.")
         }
-        val vault = try {
-            json.decodeFromString(Vault.serializer(), plain.toString(Charsets.UTF_8))
+        val el = try {
+            json.parseToJsonElement(plain.toString(Charsets.UTF_8))
         } catch (e: SerializationException) {
             throw VaultException("The vault file is damaged.")
         } catch (e: IllegalArgumentException) {
             throw VaultException("The vault file is damaged.")
         }
-        return migrate(vault)
+        return fromElement(el)
+    }
+
+    private fun fromElement(el: JsonElement): Vault {
+        val obj = el as? JsonObject ?: throw VaultException("The vault file is damaged.")
+        val ver = (obj["meta"] as? JsonObject)?.get("schemaVersion")?.jsonPrimitive?.intOrNull ?: 1
+        try {
+            return if (ver < SCHEMA_VERSION) legacyV1(obj) else migrate(json.decodeFromJsonElement(Vault.serializer(), obj))
+        } catch (e: SerializationException) {
+            throw VaultException("The vault file is damaged.")
+        } catch (e: IllegalArgumentException) {
+            throw VaultException("The vault file is damaged.")
+        }
+    }
+
+    /** Version 1 (single objective) -> version 2 (goals and tasks): the goal and its open action are kept. */
+    private fun legacyV1(obj: JsonObject): Vault {
+        val now = System.currentTimeMillis()
+        val o = obj["objective"] as? JsonObject
+        val title = o?.get("title")?.jsonPrimitive?.contentOrNull
+        val empty = Vault.empty(now)
+        if (title.isNullOrBlank()) return empty
+        val today = LocalDate.now().toString()
+        val goal = Goal(
+            title = title, why = o?.get("why")?.jsonPrimitive?.contentOrNull ?: "",
+            startDate = today, days = 30, createdAt = now, updatedAt = now,
+        )
+        val tasks = (obj["actions"] as? JsonArray).orEmpty().mapNotNull { a ->
+            val ao = a as? JsonObject
+            val t = ao?.get("title")?.jsonPrimitive?.contentOrNull
+            if (ao == null || t.isNullOrBlank() || ao["status"]?.jsonPrimitive?.contentOrNull != "ACTIVE") null
+            else Task(goalId = goal.id, title = t, date = today, slot = Slot.MORNING, originalDate = today, createdAt = now, updatedAt = now)
+        }
+        return empty.copy(goals = listOf(goal), tasks = tasks)
     }
 }
