@@ -81,4 +81,49 @@ class PlannerTest {
         assertEquals(16 * 60 + 30, Slots.minute(s, Slot.LATE_AFTERNOON))
         assertEquals(21 * 60 + 30, Slots.minute(s, Slot.NIGHT))
     }
+
+    // ---- priorities and finished goals ----
+
+    private fun twoGoals(): Vault {
+        var v = Vault.empty(NOW)
+        v = Decisions.addGoal(v, NOW, "Top", "", "2026-12-01", 30)
+        v = Decisions.addGoal(v, NOW + 1, "Second", "", "2026-12-01", 30)
+        return v
+    }
+
+    @Test fun sameTimeOfDay_higherPriorityGoalComesFirst() {
+        var v = twoGoals()
+        val top = v.goals.first { it.title == "Top" }.id
+        val second = v.goals.first { it.title == "Second" }.id
+        v = Decisions.addTask(v, NOW, second, "second goal task", TODAY, Slot.MORNING)
+        v = Decisions.addTask(v, NOW + 5, top, "top goal task", TODAY, Slot.MORNING)
+        assertEquals(listOf("top goal task", "second goal task"), Planner.dueNow(v, NOW, UTC).map { it.title })
+    }
+
+    @Test fun proposals_giveEarliestGapsToTheHigherPriorityGoal() {
+        var v = twoGoals()
+        val top = v.goals.first { it.title == "Top" }.id
+        val second = v.goals.first { it.title == "Second" }.id
+        // the lower-priority goal has the older overdue task, but the top goal is served first
+        v = Decisions.addTask(v, NOW, second, "old but low priority", "2026-12-01", Slot.MORNING)
+        v = Decisions.addTask(v, NOW, top, "newer but top priority", "2026-12-04", Slot.MORNING)
+        val p = Planner.proposals(v, NOW, UTC)
+        assertEquals("newer but top priority", v.tasks.first { it.id == p[0].taskId }.title)
+        assertEquals("old but low priority", v.tasks.first { it.id == p[1].taskId }.title)
+    }
+
+    @Test fun finishedGoals_stopAppearingInDueOverdueAndReminders() {
+        var v = twoGoals()
+        val top = v.goals.first { it.title == "Top" }.id
+        v = Decisions.addTask(v, NOW, top, "due today", TODAY, Slot.MORNING)
+        v = Decisions.addTask(v, NOW, top, "missed", "2026-12-02", Slot.MORNING)
+        assertEquals(1, Planner.dueNow(v, NOW, UTC).size)
+        assertEquals(1, Planner.overdue(v, NOW, UTC).size)
+        v = Decisions.finishGoal(v, NOW, top)
+        assertTrue(Planner.dueNow(v, NOW, UTC).isEmpty())
+        assertTrue(Planner.overdue(v, NOW, UTC).isEmpty())
+        assertTrue(Planner.proposals(v, NOW, UTC).isEmpty())
+        assertEquals(DayState.NONE, Planner.dayState(v, TODAY, TODAY))
+        assertEquals(2, Planner.progress(v, top).second) // the achievement still remembers its tasks
+    }
 }

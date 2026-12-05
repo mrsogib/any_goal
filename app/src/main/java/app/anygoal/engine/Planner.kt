@@ -32,7 +32,10 @@ data class Proposal(val taskId: String, val date: String, val slot: Slot)
 
 enum class DayState { NONE, ALL_DONE, OPEN, OVERDUE }
 
-/** Pure planning rules: what is due, what is overdue, and where overdue tasks could go. */
+/**
+ * Pure planning rules: what is due, what is overdue, and where overdue tasks could go.
+ * Only tasks of active (unfinished) goals count. Within the same time of day, higher-priority goals come first.
+ */
 object Planner {
     fun dateOf(now: Long, zone: ZoneId = ZoneId.systemDefault()): LocalDate = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
 
@@ -43,8 +46,20 @@ object Planner {
 
     fun goalEnd(g: Goal): LocalDate = LocalDate.parse(g.startDate).plusDays((g.days - 1).toLong())
 
-    private fun ordered(v: Vault, list: List<Task>): List<Task> =
-        list.sortedWith(compareBy({ Slots.minute(v.settings, it.slot) }, { it.createdAt }))
+    private fun ranks(v: Vault): Map<String, Int> = v.activeGoals().withIndex().associate { it.value.id to it.index }
+
+    /** Tasks that still belong to an unfinished goal. */
+    fun liveTasks(v: Vault): List<Task> {
+        val r = ranks(v)
+        return v.tasks.filter { it.goalId in r }
+    }
+
+    private fun ordered(v: Vault, list: List<Task>): List<Task> {
+        val r = ranks(v)
+        return list.sortedWith(
+            compareBy({ Slots.minute(v.settings, it.slot) }, { r[it.goalId] ?: Int.MAX_VALUE }, { it.createdAt }),
+        )
+    }
 
     /** Tasks whose time of day has arrived today, not done, not snoozed. Started tasks always count. */
     fun dueNow(v: Vault, now: Long, zone: ZoneId = ZoneId.systemDefault()): List<Task> {
@@ -52,7 +67,7 @@ object Planner {
         val m = minuteOf(now, zone)
         return ordered(
             v,
-            v.tasks.filter {
+            liveTasks(v).filter {
                 it.status != TaskStatus.DONE && it.date == today &&
                     (it.status == TaskStatus.STARTED || (Slots.minute(v.settings, it.slot) <= m && it.snoozeUntil <= now))
             },
@@ -61,14 +76,14 @@ object Planner {
 
     fun remainingToday(v: Vault, now: Long, zone: ZoneId = ZoneId.systemDefault()): List<Task> {
         val today = dateOf(now, zone).toString()
-        return ordered(v, v.tasks.filter { it.status != TaskStatus.DONE && it.date == today })
+        return ordered(v, liveTasks(v).filter { it.status != TaskStatus.DONE && it.date == today })
     }
 
-    fun tasksOn(v: Vault, date: String): List<Task> = ordered(v, v.tasks.filter { it.date == date })
+    fun tasksOn(v: Vault, date: String): List<Task> = ordered(v, liveTasks(v).filter { it.date == date })
 
     fun overdue(v: Vault, now: Long, zone: ZoneId = ZoneId.systemDefault()): List<Task> {
         val today = dateOf(now, zone).toString()
-        return v.tasks.filter { it.status != TaskStatus.DONE && it.date < today }
+        return liveTasks(v).filter { it.status != TaskStatus.DONE && it.date < today }
             .sortedWith(compareBy({ it.originalDate }, { it.date }, { it.createdAt }))
     }
 
@@ -79,7 +94,7 @@ object Planner {
     }
 
     fun dayState(v: Vault, date: String, today: String): DayState {
-        val t = v.tasks.filter { it.date == date }
+        val t = liveTasks(v).filter { it.date == date }
         if (t.isEmpty()) return DayState.NONE
         if (t.all { it.status == TaskStatus.DONE }) return DayState.ALL_DONE
         return if (date < today) DayState.OVERDUE else DayState.OPEN
@@ -87,15 +102,18 @@ object Planner {
 
     /**
      * Suggests a free gap for every overdue task: any time of day (dedicated or in-between) with no task,
-     * on any day until that goal's plan ends. Oldest overdue tasks get the earliest gaps. Nothing moves until you confirm.
+     * on any day until that goal's plan ends. Higher-priority goals get the earliest gaps; within a goal, the oldest first.
+     * Nothing moves until you confirm.
      */
     fun proposals(v: Vault, now: Long, zone: ZoneId = ZoneId.systemDefault()): List<Proposal> {
         val today = dateOf(now, zone)
         val nowMin = minuteOf(now, zone)
         val todayStr = today.toString()
-        val occupied = v.tasks.filter { it.date >= todayStr }.map { it.date to it.slot }.toMutableSet()
+        val r = ranks(v)
+        val occupied = liveTasks(v).filter { it.date >= todayStr }.map { it.date to it.slot }.toMutableSet()
         val out = mutableListOf<Proposal>()
-        for (t in overdue(v, now, zone)) {
+        val queue = overdue(v, now, zone).sortedWith(compareBy({ r[it.goalId] ?: Int.MAX_VALUE }, { it.originalDate }, { it.date }))
+        for (t in queue) {
             val goal = v.goals.firstOrNull { it.id == t.goalId } ?: continue
             val end = goalEnd(goal)
             var d = today

@@ -75,4 +75,63 @@ class DecisionsTest {
         val v = fullVault()
         assertEquals(v, Decisions.addTask(v, NOW, v.goals[0].id, "  ", TODAY, Slot.MORNING))
     }
+
+    // ---- ranked goals and achievements ----
+
+    private fun threeGoals(): Vault {
+        var v = Vault.empty(NOW)
+        v = Decisions.addGoal(v, NOW, "A", "", "2026-12-01", 30)
+        v = Decisions.addGoal(v, NOW + 1, "B", "", "2026-12-01", 30)
+        v = Decisions.addGoal(v, NOW + 2, "C", "", "2026-12-01", 30)
+        return v
+    }
+
+    private fun order(v: Vault) = v.activeGoals().map { it.title }
+
+    @Test fun newGoals_go_last_byDefault() = assertEquals(listOf("A", "B", "C"), order(threeGoals()))
+
+    @Test fun addGoal_atAPosition_shiftsTheOthersDown() {
+        val v = Decisions.addGoal(threeGoals(), NOW + 3, "New", "", "2026-12-01", 30, 1)
+        assertEquals(listOf("A", "New", "B", "C"), order(v))
+        assertEquals(listOf(0, 1, 2, 3), v.activeGoals().map { it.rank })
+    }
+
+    @Test fun addGoal_positionIsClamped() {
+        assertEquals(listOf("New", "A", "B", "C"), order(Decisions.addGoal(threeGoals(), NOW, "New", "", "2026-12-01", 30, -5)))
+        assertEquals(listOf("A", "B", "C", "New"), order(Decisions.addGoal(threeGoals(), NOW, "New", "", "2026-12-01", 30, 99)))
+    }
+
+    @Test fun moveGoal_reorders() {
+        val v = threeGoals()
+        val c = v.goals.first { it.title == "C" }.id
+        assertEquals(listOf("C", "A", "B"), order(Decisions.moveGoal(v, c, 0)))
+    }
+
+    @Test fun finishGoal_keepsItAsAchievement_andOthersMoveUp() {
+        var v = threeGoals()
+        val g = v.goals.first { it.title == "A" }.id
+        v = Decisions.addTask(v, NOW, g, "Keep me", TODAY, Slot.MORNING)
+        v = Decisions.finishGoal(v, NOW + 10, g)
+        assertEquals(listOf("B", "C"), order(v))
+        assertEquals(listOf(0, 1), v.activeGoals().map { it.rank }) // no gap in the priority numbers
+        assertEquals(listOf("A"), v.finishedGoals().map { it.title })
+        assertEquals(1, v.tasks.size) // nothing is deleted
+        assertEquals(3, v.goals.size)
+    }
+
+    @Test fun reopenGoal_returnsToTheBottom() {
+        var v = threeGoals()
+        val a = v.goals.first { it.title == "A" }.id
+        v = Decisions.finishGoal(v, NOW, a)
+        v = Decisions.reopenGoal(v, NOW + 1, a)
+        assertEquals(listOf("B", "C", "A"), order(v))
+        assertTrue(v.finishedGoals().isEmpty())
+    }
+
+    @Test fun deleteGoal_closesTheGapInPriorities() {
+        var v = threeGoals()
+        v = Decisions.deleteGoal(v, v.goals.first { it.title == "B" }.id)
+        assertEquals(listOf("A", "C"), order(v))
+        assertEquals(listOf(0, 1), v.activeGoals().map { it.rank })
+    }
 }

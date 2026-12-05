@@ -36,9 +36,9 @@ fun PlanTab(v: Vault, vm: MainViewModel) {
     val g = v.goals.firstOrNull { it.id == goalId }
     when {
         d != null -> DayScreen(v, vm, d) { day = null }
-        adding -> NewGoalScreen(vm) { adding = false }
+        adding -> NewGoalScreen(v, vm) { adding = false }
         g != null -> GoalScreen(v, vm, g) { goalId = null }
-        else -> PlanHome(v, onDay = { day = it.toString() }, onGoal = { goalId = it }, onAdd = { adding = true })
+        else -> PlanHome(v, vm, onDay = { day = it.toString() }, onGoal = { goalId = it }, onAdd = { adding = true })
     }
 }
 
@@ -53,23 +53,51 @@ private fun goalDayText(g: Goal, today: LocalDate): String {
 }
 
 @Composable
-private fun PlanHome(v: Vault, onDay: (LocalDate) -> Unit, onGoal: (String) -> Unit, onAdd: () -> Unit) {
+private fun PlanHome(v: Vault, vm: MainViewModel, onDay: (LocalDate) -> Unit, onGoal: (String) -> Unit, onAdd: () -> Unit) {
     var ym by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
     val today = Planner.dateOf(System.currentTimeMillis())
+    val active = v.activeGoals()
+    val finished = v.finishedGoals()
+    val fmt = remember { DateTimeFormatter.ofPattern("d MMM yyyy") }
     TabColumn {
         MonthCalendar(v, YearMonth.parse(ym), today, { ym = YearMonth.parse(ym).minusMonths(1).toString() }, { ym = YearMonth.parse(ym).plusMonths(1).toString() }, onDay)
         Hint("Tap a day to see or add tasks. Green = done, hollow = coming up, amber = overdue.")
-        SectionTitle("Goals")
-        v.goals.forEach { g ->
+        SectionTitle("Goals in priority order")
+        if (active.isEmpty()) Hint("No active goals. Add one below.")
+        active.forEachIndexed { i, g ->
             Card(Modifier.fillMaxWidth().clickable { onGoal(g.id) }) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(g.title, style = MaterialTheme.typography.titleMedium)
-                    Text(goalDayText(g, today), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    GoalProgress(v, g)
+                Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("#${i + 1}", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(g.title, style = MaterialTheme.typography.titleMedium)
+                        Text(goalDayText(g, today), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        GoalProgress(v, g)
+                    }
+                    Column {
+                        TextButton(onClick = { vm.change { x, _ -> Decisions.moveGoal(x, g.id, i - 1) } }, enabled = i > 0, modifier = Modifier.heightIn(min = 48.dp)) { Text("↑") }
+                        TextButton(onClick = { vm.change { x, _ -> Decisions.moveGoal(x, g.id, i + 1) } }, enabled = i < active.size - 1, modifier = Modifier.heightIn(min = 48.dp)) { Text("↓") }
+                    }
                 }
             }
         }
         BigButton("Add a goal", primary = true, onClick = onAdd)
+        if (finished.isNotEmpty()) {
+            Collapsible("Achievements (${finished.size})") {
+                finished.forEach { g ->
+                    val (done, total) = Planner.progress(v, g.id)
+                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("★  ${g.title}", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Finished ${Planner.dateOf(g.finishedAt ?: 0L).format(fmt)}  ·  $done of $total tasks done",
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            TextButton(onClick = { vm.change { x, n -> Decisions.reopenGoal(x, n, g.id) } }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reopen this goal") }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -139,6 +167,7 @@ private fun DayScreen(v: Vault, vm: MainViewModel, dateStr: String, onBack: () -
     var goalIdx by rememberSaveable { mutableStateOf(0) }
     var slotIdx by rememberSaveable { mutableStateOf(0) }
     val tasks = Planner.tasksOn(v, dateStr)
+    val goals = v.activeGoals()
     TabColumn {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
@@ -153,18 +182,18 @@ private fun DayScreen(v: Vault, vm: MainViewModel, dateStr: String, onBack: () -
             )
         }
         SectionTitle("Add a task")
-        if (v.goals.isEmpty()) {
+        if (goals.isEmpty()) {
             Hint("Add a goal first.")
         } else {
             Field("Task", title, "day_task") { title = it }
-            if (v.goals.size > 1) {
+            if (goals.size > 1) {
                 Hint("Which goal?")
-                ChoiceRow(v.goals.map { it.title }, goalIdx.coerceIn(0, v.goals.size - 1), { goalIdx = it })
+                ChoiceRow(goals.map { it.title }, goalIdx.coerceIn(0, goals.size - 1), { goalIdx = it })
             }
             Hint("Time of day")
             ChoiceRow(Slots.PLANNABLE.map { Slots.label(it) }, slotIdx, { slotIdx = it })
             BigButton("Add task", primary = true, enabled = title.isNotBlank()) {
-                val gid = v.goals[goalIdx.coerceIn(0, v.goals.size - 1)].id
+                val gid = goals[goalIdx.coerceIn(0, goals.size - 1)].id
                 vm.change { x, n -> Decisions.addTask(x, n, gid, title, dateStr, Slots.PLANNABLE[slotIdx]) }
                 title = ""
             }
@@ -173,20 +202,64 @@ private fun DayScreen(v: Vault, vm: MainViewModel, dateStr: String, onBack: () -
 }
 
 @Composable
-private fun NewGoalScreen(vm: MainViewModel, onBack: () -> Unit) {
+private fun NewGoalScreen(v: Vault, vm: MainViewModel, onBack: () -> Unit) {
+    var step by rememberSaveable { mutableStateOf(0) }
     var title by rememberSaveable { mutableStateOf("") }
     var why by rememberSaveable { mutableStateOf("") }
     var days by rememberSaveable { mutableStateOf(30) }
+    var pos by rememberSaveable { mutableStateOf(Int.MAX_VALUE) }
+    val active = v.activeGoals()
+    val today = LocalDate.now().toString()
     TabColumn {
-        TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
-        Field("Goal", title, "new_goal", minLines = 2) { title = it }
-        Field("Why it matters (optional)", why, "new_why", minLines = 2) { why = it }
-        Text("How many days is the plan?", style = MaterialTheme.typography.titleMedium)
-        ChoiceRow(PLAN_DAYS.map { "$it days" }, PLAN_DAYS.indexOf(days).coerceAtLeast(0), { days = PLAN_DAYS[it] })
-        BigButton("Create goal", primary = true, enabled = title.isNotBlank()) {
-            val today = LocalDate.now().toString()
-            vm.change { x, n -> Decisions.addGoal(x, n, title, why, today, days) }
-            onBack()
+        TextButton(onClick = { if (step == 1) step = 0 else onBack() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
+        if (step == 0) {
+            Field("Goal", title, "new_goal", minLines = 2) { title = it }
+            Field("Why it matters (optional)", why, "new_why", minLines = 2) { why = it }
+            Text("How many days is the plan?", style = MaterialTheme.typography.titleMedium)
+            ChoiceRow(PLAN_DAYS.map { "$it days" }, PLAN_DAYS.indexOf(days).coerceAtLeast(0), { days = PLAN_DAYS[it] })
+            BigButton(if (active.isEmpty()) "Create goal" else "Next: set priority", primary = true, enabled = title.isNotBlank()) {
+                if (active.isEmpty()) {
+                    vm.change { x, n -> Decisions.addGoal(x, n, title, why, today, days, 0) }
+                    onBack()
+                } else {
+                    pos = active.size
+                    step = 1
+                }
+            }
+        } else {
+            val p = pos.coerceIn(0, active.size)
+            Text("Where does this goal sit in your priorities?", style = MaterialTheme.typography.titleMedium)
+            Hint("#1 is the most important. Use the arrows on the highlighted card to move it.")
+            val items = active.map<Goal, String?> { it.title }.toMutableList()
+            items.add(p, null)
+            items.forEachIndexed { i, name ->
+                if (name == null) {
+                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                        Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("#${i + 1}", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                Text("NEW", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                Text(title, style = MaterialTheme.typography.titleMedium)
+                            }
+                            Column {
+                                TextButton(onClick = { pos = p - 1 }, enabled = p > 0, modifier = Modifier.heightIn(min = 48.dp)) { Text("↑") }
+                                TextButton(onClick = { pos = p + 1 }, enabled = p < active.size, modifier = Modifier.heightIn(min = 48.dp)) { Text("↓") }
+                            }
+                        }
+                    }
+                } else {
+                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("#${i + 1}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(name, Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            }
+            BigButton("Create goal at #${p + 1}", primary = true) {
+                vm.change { x, n -> Decisions.addGoal(x, n, title, why, today, days, p) }
+                onBack()
+            }
         }
     }
 }
@@ -199,9 +272,13 @@ private fun GoalScreen(v: Vault, vm: MainViewModel, g: Goal, onBack: () -> Unit)
     var repeat by remember { mutableStateOf(false) }
     var split by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
+    var finish by remember { mutableStateOf(false) }
     val opts = (PLAN_DAYS + days).distinct().sorted()
+    val rank = v.activeGoals().indexOfFirst { it.id == g.id }
+    val openTasks = v.tasks.count { it.goalId == g.id && it.status != TaskStatus.DONE }
     TabColumn {
         TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
+        if (rank >= 0) Text("Priority #${rank + 1}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
         Field("Goal", title, "goal_edit", minLines = 2) { title = it }
         Field("Why it matters", why, "goal_why_edit", minLines = 2) { why = it }
         Text("Plan length", style = MaterialTheme.typography.titleMedium)
@@ -214,7 +291,23 @@ private fun GoalScreen(v: Vault, vm: MainViewModel, g: Goal, onBack: () -> Unit)
         Hint("Add single tasks from the calendar: tap a day. Or use these shortcuts:")
         BigButton("Repeat a routine") { repeat = true }
         BigButton("Split the goal into steps") { split = true }
+        SectionTitle("Done with this goal?")
+        BigButton("Finish this goal") { finish = true }
         BigButton("Delete this goal") { delete = true }
+    }
+    if (finish) {
+        AlertDialog(
+            onDismissRequest = { finish = false },
+            title = { Text("Finish this goal?") },
+            text = {
+                Text(
+                    "It moves to Achievements and keeps all its tasks. It leaves the priority list, and the goals below it move up. " +
+                        if (openTasks > 0) "Its $openTasks open tasks stop appearing and stop reminders." else "Every task is already done.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { finish = false; vm.change { x, n -> Decisions.finishGoal(x, n, g.id) }; onBack() }) { Text("Finish") } },
+            dismissButton = { TextButton(onClick = { finish = false }) { Text("Not yet") } },
+        )
     }
     if (repeat) RepeatDialog(v, vm, g) { repeat = false }
     if (split) SplitDialog(v, vm, g) { split = false }

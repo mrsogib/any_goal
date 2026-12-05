@@ -6,7 +6,7 @@ Plan your goals day by day, then get soft, full-screen reminders that stay until
 
 ## How it works
 
-1. **My Goals:** add as many goals as you like. Each goal has its own plan, from 7 days up to about 6 months (183 days).
+1. **My Goals:** add as many goals as you like. Each goal has its own plan, from 7 days up to about 6 months (183 days). Goals are **ranked**: #1 is your top priority. Use the arrows to reorder. When you add a new goal, Any Goal shows your list and lets you move the new goal to the spot you want before it is created.
 2. **Build each plan** your way (you can mix):
    - tap a day on the calendar and type that day's tasks,
    - **Repeat a routine** (the same task every day),
@@ -16,6 +16,12 @@ Plan your goals day by day, then get soft, full-screen reminders that stay until
 5. If you do not start, the screen comes back every **10 or 15 minutes** (your choice), and again right after you **unlock the phone**.
 6. Press **Start** and choose how long the lock may stay on if you forget Finish (30 min, 1 hour or 2 hours). While the task runs, only **Phone** and your chosen apps (up to 7 more, 8 in total) can be opened.
 7. **Commit The Session** (on Today) opens the task screen yourself, with everything left for today.
+
+### Priorities and achievements
+
+- Priority decides the order inside the same time of day (the task screen, Today, and each day), and who gets the earliest free gap for overdue tasks.
+- **Finish this goal** (open the goal) moves it to **Achievements**. Nothing is deleted: the goal and all its tasks are kept, with the date it was finished. A finished goal has no priority, so the goals below it move up. Its open tasks stop appearing and stop reminders.
+- **Reopen this goal** brings an achievement back at the bottom of your priorities.
 
 ### Overdue tasks
 

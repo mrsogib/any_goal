@@ -58,13 +58,14 @@ fun DueScreen(ui: UiState, vm: MainViewModel) {
 
         shown.forEach { t ->
             val goal = v.goals.firstOrNull { it.id == t.goalId }
+            val rank = v.activeGoals().indexOfFirst { it.id == t.goalId }
             val late = t.rescheduled
             Card(
                 Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = if (late) overdueContainer() else MaterialTheme.colorScheme.primaryContainer),
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(goal?.title ?: "", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text((if (rank >= 0) "#${rank + 1}  " else "") + (goal?.title ?: ""), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(t.title, style = MaterialTheme.typography.titleLarge)
                     Text(
                         Slots.label(t.slot) + if (late) "  ·  Due ${t.originalDate}" else "",

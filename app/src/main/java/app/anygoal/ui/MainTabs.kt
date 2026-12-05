@@ -90,11 +90,11 @@ fun TaskLine(v: Vault, t: Task, todayStr: String, onDone: (() -> Unit)?, onRemov
 }
 
 @Composable
-fun GoalProgress(v: Vault, g: Goal) {
+fun GoalProgress(v: Vault, g: Goal, prefix: String = "") {
     val (done, total) = Planner.progress(v, g.id)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(g.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Text(prefix + g.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             Text("$done of $total", style = MaterialTheme.typography.labelLarge)
         }
         LinearProgressIndicator(progress = { if (total == 0) 0f else done.toFloat() / total }, modifier = Modifier.fillMaxWidth())
@@ -116,7 +116,7 @@ fun TodayTab(v: Vault, vm: MainViewModel) {
     val fmt = remember { DateTimeFormatter.ofPattern("EEEE, d MMMM") }
     TabColumn {
         Text(today.format(fmt), style = MaterialTheme.typography.headlineSmall)
-        if (v.goals.isEmpty()) Hint("Add your first goal in My Goals.")
+        if (v.activeGoals().isEmpty()) Hint("Add a goal in My Goals.")
         if (overdue.isNotEmpty()) {
             Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = overdueContainer())) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -137,9 +137,9 @@ fun TodayTab(v: Vault, vm: MainViewModel) {
                 list.forEach { t -> TaskLine(v, t, todayStr, onDone = { vm.change { x, n -> Decisions.finishTask(x, n, t.id) } }) }
             }
         }
-        if (v.goals.isNotEmpty()) {
+        if (v.activeGoals().isNotEmpty()) {
             SectionTitle("Progress")
-            v.goals.forEach { GoalProgress(v, it) }
+            v.activeGoals().forEachIndexed { i, g -> GoalProgress(v, g, "#${i + 1}  ") }
         }
         if (!ready) {
             Hint("Turn on the lock so only your chosen apps open while a task runs.")

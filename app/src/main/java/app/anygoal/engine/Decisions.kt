@@ -13,12 +13,43 @@ object Decisions {
     private fun mapTask(v: Vault, id: String, now: Long, f: (Task) -> Task): Vault =
         v.copy(tasks = v.tasks.map { if (it.id == id) f(it).copy(updatedAt = now) else it })
 
-    // ---- goals ----
+    // ---- goals (ranked) ----
 
-    fun addGoal(v: Vault, now: Long, title: String, why: String, startDate: String, days: Int): Vault {
+    /** Gives active goals the ranks 0, 1, 2... in the given order. Finished goals are left alone. */
+    private fun renumber(goals: List<Goal>, order: List<String>): List<Goal> {
+        val pos = order.withIndex().associate { it.value to it.index }
+        return goals.map { g -> if (g.finishedAt == null) g.copy(rank = pos[g.id] ?: g.rank) else g }
+    }
+
+    /** Adds a goal. [position] is where it sits in the priority list (0 = top). Default: last. */
+    fun addGoal(v: Vault, now: Long, title: String, why: String, startDate: String, days: Int, position: Int? = null): Vault {
         if (title.isBlank()) return v
         val g = Goal(title = title.trim(), why = why.trim(), startDate = startDate, days = days.coerceIn(1, MAX_PLAN_DAYS), createdAt = now, updatedAt = now)
-        return v.copy(goals = v.goals + g)
+        val order = v.activeGoals().map { it.id }.toMutableList()
+        order.add((position ?: order.size).coerceIn(0, order.size), g.id)
+        return v.copy(goals = renumber(v.goals + g, order))
+    }
+
+    fun moveGoal(v: Vault, id: String, newIndex: Int): Vault {
+        val order = v.activeGoals().map { it.id }.toMutableList()
+        if (id !in order) return v
+        order.remove(id)
+        order.add(newIndex.coerceIn(0, order.size), id)
+        return v.copy(goals = renumber(v.goals, order))
+    }
+
+    /** Finishing keeps the goal and its tasks as an achievement. It leaves the priority list and the others move up. */
+    fun finishGoal(v: Vault, now: Long, id: String): Vault {
+        if (v.goals.none { it.id == id && it.finishedAt == null }) return v
+        val goals = v.goals.map { if (it.id == id) it.copy(finishedAt = now, updatedAt = now) else it }
+        return v.copy(goals = renumber(goals, v.activeGoals().map { it.id }.filter { it != id }))
+    }
+
+    /** Brings an achievement back as an active goal, at the bottom of the priorities. */
+    fun reopenGoal(v: Vault, now: Long, id: String): Vault {
+        if (v.goals.none { it.id == id && it.finishedAt != null }) return v
+        val goals = v.goals.map { if (it.id == id) it.copy(finishedAt = null, updatedAt = now) else it }
+        return v.copy(goals = renumber(goals, v.activeGoals().map { it.id } + id))
     }
 
     fun updateGoal(v: Vault, now: Long, id: String, title: String, why: String, days: Int): Vault {
@@ -30,8 +61,10 @@ object Decisions {
         )
     }
 
-    fun deleteGoal(v: Vault, id: String): Vault =
-        v.copy(goals = v.goals.filter { it.id != id }, tasks = v.tasks.filter { it.goalId != id })
+    fun deleteGoal(v: Vault, id: String): Vault {
+        val order = v.activeGoals().map { it.id }.filter { it != id }
+        return v.copy(goals = renumber(v.goals.filter { it.id != id }, order), tasks = v.tasks.filter { it.goalId != id })
+    }
 
     // ---- tasks ----
 

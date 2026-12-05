@@ -8,6 +8,7 @@ import app.anygoal.model.Mirror
 import app.anygoal.model.MirrorTask
 import app.anygoal.model.TaskStatus
 import app.anygoal.model.Vault
+import app.anygoal.model.activeGoals
 import java.time.LocalDate
 import java.io.File
 
@@ -118,7 +119,8 @@ object MirrorStore {
     fun update(ctx: Context, v: Vault) {
         val old = read(ctx)
         val from = LocalDate.now().minusDays(1).toString()
-        val tasks = v.tasks.filter { it.status != TaskStatus.DONE && it.date >= from }
+        val active = v.activeGoals().map { it.id }.toSet()
+        val tasks = v.tasks.filter { it.goalId in active && it.status != TaskStatus.DONE && it.date >= from }
             .map { MirrorTask(it.id, it.date, it.slot, it.snoozeUntil, it.status == TaskStatus.STARTED) }
         write(ctx, Mirror(settings = v.settings, state = v.state, tasks = tasks, lastReminderAt = old?.lastReminderAt ?: 0))
     }

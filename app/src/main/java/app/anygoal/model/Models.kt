@@ -21,6 +21,10 @@ enum class Slot { MORNING, MIDDAY, AFTERNOON, LATE_AFTERNOON, EVENING, NIGHT }
 data class Goal(
     val id: String = newId(), val title: String, val why: String = "",
     val startDate: String, val days: Int, val createdAt: Long, val updatedAt: Long,
+    /** Priority among active goals: 0 is the top. Ignored once the goal is finished. */
+    val rank: Int = 0,
+    /** Set when you finish the goal. Finished goals are kept as achievements and have no priority. */
+    val finishedAt: Long? = null,
 )
 
 @Serializable
@@ -87,3 +91,11 @@ data class Mirror(
 )
 
 data class OnboardingData(val goalTitle: String, val why: String, val days: Int, val settings: UserSettings)
+
+/** Goals still in progress, in priority order (top first). */
+fun Vault.activeGoals(): List<Goal> =
+    goals.filter { it.finishedAt == null }.sortedWith(compareBy({ it.rank }, { it.createdAt }))
+
+/** Finished goals (achievements), newest first. */
+fun Vault.finishedGoals(): List<Goal> =
+    goals.filter { it.finishedAt != null }.sortedByDescending { it.finishedAt }
