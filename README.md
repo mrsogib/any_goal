@@ -49,8 +49,12 @@ Minimal focus timer in pure Kotlin. No libraries, only Android platform APIs.
 - The user must not be able to use non-allowed apps during focus time (Block mode).
 - Top bar and every app row share one height (`BAR_DP` in `SessionActivity`); 5 apps per row, 2 rows max (`PER_ROW`).
 - Info panel auto-hides after 2 s (`HIDE_MS`).
-- The user must not be able to use non-allowed apps during focus (Block mode).
 - Messages stay calm and gentle, never pushy.
+- Works on Android 6 (API 23) up to Android 16 and newer. Any API newer than 23 must sit behind a
+  `Build.VERSION.SDK_INT` check, with an older-version fallback.
+- Session screen draws edge to edge: no black strip under the status bar or camera cut-out, and
+  the top bar and app row stay in the same place whether the navigation keys are shown or not
+  (`Ui.edgeToEdge`, `Ui.padForBars`).
 - README stays inside the project zip.
 
 ## Build
@@ -58,9 +62,49 @@ GitHub Actions (`.github/workflows/build.yml`) builds the debug APK on every pus
 and uploads `app-debug.apk` as an artifact. Locally: `gradle assembleDebug`
 (Gradle 8.7, JDK 17).
 
-## Files
-- `MainActivity` setup and status
-- `SessionActivity` calm screen
-- `SettingsActivity` labels, allowed apps, strict mode
-- `FocusService` timer engine, notifications
-- `FocusState` live state, `Prefs` storage, `Ui` shared helpers
+## Project layout
+Source is in `app/src/main/java/com/mrsogib/focus/` (one flat package; the class names are
+referenced from the manifest and Android's saved Accessibility setting, so do not move them).
+
+| File | Role |
+| --- | --- |
+| `MainActivity` | setup screen and status (header, setup card, stats card) |
+| `SessionActivity` | calm session screen (message, top bar, info panel, app rows) |
+| `SettingsActivity` | labels, allowed apps, Block mode, Strict mode |
+| `FocusService` | timer engine and notifications |
+| `BlockService` | accessibility service for Block mode and the focus plate |
+| `FocusState` | live timer state shared by service and screens |
+| `Prefs` | saved settings, allowed apps, daily stats (`Config` = timer settings) |
+| `Ui` | light/dark palettes (`DARK`, `LIGHT`) and shared view helpers |
+
+Resources: `res/values` (+ `values-night`) hold the app name, the Block mode description and the
+window background colour (must match `Ui.BG`); `res/xml/block_service.xml` configures the
+accessibility service; `res/drawable` holds the icon parts and the notification icon `ic_stat`; `res/mipmap-*` holds the launcher icon.
+
+## Cleanup pass (organise and optimise, no behaviour change)
+Every changed place in the code carries a `CHANGED (what / how / why)` comment.
+- `Ui`: each theme's colours exist once as a palette; the info-button ring moved here.
+- `Prefs`: stats day key comes from one cached date formatter per thread (same `yyyyMMdd` keys,
+  old stats are kept); `Config` is filled with named arguments; unchanged app labels are no
+  longer re-written.
+- `MainActivity`: the stats text is read from storage once per visit and after a session
+  ends, not twice a second; `build()` split into header, setup and stats parts.
+- `SessionActivity`: calm messages are a constant; top bar and info panel built in their own
+  functions.
+- `SettingsActivity`: one helper for the Block and Strict switches.
+- `FocusService`: one shared `PendingIntent` flags constant.
+- Manifest: the app label comes from `@string/app_name`.
+- App icon: the focus (crosshair) logo as white outlines on a blue gradient. Android 8+ uses the
+  adaptive icon (`mipmap-anydpi-v26`, `ic_launcher_background`, `ic_launcher_foreground`);
+  Android 6 and 7 use the PNGs in `mipmap-*dpi`. Both are drawn from the same measurements.
+- README: removed a rule that was listed twice, added the layout above.
+
+## Android versions (6 to 16+)
+- `minSdk` 23, `targetSdk` and `compileSdk` 34. Apps built for 34 also run on Android 15 and 16.
+- Android 6 and 7: no notification channels (priority, sound and vibration are set on the
+  notification) and no live countdown inside the notification (text shows the end time).
+  Android 6 and 7 have no system dark mode, so the app stays light there.
+- Android 8+: notification channels, foreground service start, light navigation bar icons.
+- Android 9+: camera cut-out is used by the session screen; Android 11+: new insets API.
+- Raising `targetSdk` to 35 or higher forces edge-to-edge on every screen; the session screen
+  is already ready for it, the setup and settings screens would then need bar padding too.

@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- CHANGED (what): app name now lives here as app_name.
+         (how) AndroidManifest.xml uses @string/app_name for the app label and the
+         accessibility service label; the text is still "Any Goal".
+         (why) the same name was typed twice in the manifest. -->
+    <string name="app_name">Any Goal</string>
     <string name="block_desc">Used only during a focus session: when you open an app that is not on your allowed list, it brings you back to the calm Any Goal screen. It does not read, store or send anything from your screen.</string>
 </resources>

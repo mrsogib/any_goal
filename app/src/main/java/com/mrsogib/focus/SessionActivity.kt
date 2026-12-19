@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
@@ -35,19 +34,23 @@ class SessionActivity : Activity() {
         private const val PER_ROW = 5       // apps per row, 2 rows max
         private const val HIDE_MS = 2000L
         private const val MSG_EVERY_MS = 45_000L
+        // CHANGED (what): the calm messages moved from a per-screen field into the companion.
+        // (how) same seven texts, same order; refresh() now reads CALM_MESSAGES.
+        // (why) the list never changes, so it is built once instead of for every screen,
+        // and all constants of this screen sit together.
+        private val CALM_MESSAGES = listOf(
+            "Breathe in slowly.\nOne thing at a time.",
+            "You're doing well.\nStay with it, gently.",
+            "No rush.\nJust the next small step.",
+            "Let your shoulders drop.",
+            "This quiet time is yours.",
+            "Steady and soft.\nThat is enough.",
+            "It's okay to go slowly."
+        )
     }
 
     private val h = Handler(Looper.getMainLooper())
     private val born = SystemClock.elapsedRealtime()
-    private val calm = listOf(
-        "Breathe in slowly.\nOne thing at a time.",
-        "You're doing well.\nStay with it, gently.",
-        "No rush.\nJust the next small step.",
-        "Let your shoulders drop.",
-        "This quiet time is yours.",
-        "Steady and soft.\nThat is enough.",
-        "It's okay to go slowly."
-    )
 
     private lateinit var cfg: Config
     private lateinit var msg: TextView
@@ -77,11 +80,17 @@ class SessionActivity : Activity() {
         if (cfg.keepOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(build())
         Ui.applyBars(window)
+        // CHANGED: draw under the bars and cut-out (no black strip); see Ui.edgeToEdge.
+        // Runs after applyBars on purpose (applyBars sets the system flags from zero).
+        Ui.edgeToEdge(window)
     }
 
     private fun build(): View {
         val bar = Ui.dp(this, BAR_DP)
         val root = FrameLayout(this).apply { setBackgroundColor(Ui.BG) }
+        // CHANGED: constant padding for the bars and cut-out, so nothing moves when the
+        // navigation keys show or hide; see Ui.padForBars.
+        Ui.padForBars(root)
 
         // Calm message in the middle.
         msg = TextView(this).apply {
@@ -96,7 +105,24 @@ class SessionActivity : Activity() {
         root.addView(msg, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
 
-        // Thin top bar: clock left, info button right.
+        addTopBar(root, bar)
+        addInfoPanel(root, bar)
+
+        // Bottom area: allowed apps, 5 per row, 2 rows at most. Each row is as tall
+        // as the top bar. Plain layouts (no scrolling) so the apps are always visible.
+        rowBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(rowBox, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        return root
+    }
+
+    // CHANGED (what): the top bar and the info panel are built in addTopBar() and
+    // addInfoPanel() instead of inside build().
+    // (how) the code moved over unchanged, called in the same order (message, top bar,
+    // panel, app rows) so the layering on screen is the same.
+    // (why) build() was one 90-line function; each part is now readable on its own.
+    /** Thin top bar: clock left, info button right. */
+    private fun addTopBar(root: FrameLayout, bar: Int) {
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -115,14 +141,16 @@ class SessionActivity : Activity() {
             textSize = 14f
             gravity = Gravity.CENTER
             setTextColor(Ui.MUTED)
-            background = GradientDrawable2.ring(this@SessionActivity)
+            background = Ui.ring(this@SessionActivity)
             setOnClickListener { toggle() }
         }
         top.addView(info, LinearLayout.LayoutParams(Ui.dp(this, 30), Ui.dp(this, 30)))
         root.addView(top, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, bar, Gravity.TOP))
+    }
 
-        // Info panel: appears under the button, hides itself after 2 s.
+    /** Info panel: appears under the button, hides itself after 2 s. */
+    private fun addInfoPanel(root: FrameLayout, bar: Int) {
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(Ui.dp(this@SessionActivity, 16), Ui.dp(this@SessionActivity, 12),
@@ -153,13 +181,6 @@ class SessionActivity : Activity() {
             topMargin = bar
             rightMargin = Ui.dp(this@SessionActivity, 12)
         })
-
-        // Bottom area: allowed apps, 5 per row, 2 rows at most. Each row is as tall
-        // as the top bar. Plain layouts (no scrolling) so the apps are always visible.
-        rowBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(rowBox, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
-        return root
     }
 
     override fun onResume() {
@@ -338,10 +359,10 @@ class SessionActivity : Activity() {
             "$lead\n\n${s.tip}"
         } else {
             if (now - lastChange > MSG_EVERY_MS) {
-                msgIdx = (msgIdx + 1) % calm.size
+                msgIdx = (msgIdx + 1) % CALM_MESSAGES.size
                 lastChange = now
             }
-            calm[msgIdx]
+            CALM_MESSAGES[msgIdx]
         }
         if (target != shown) {
             shown = target
@@ -351,14 +372,5 @@ class SessionActivity : Activity() {
             }.start()
         }
         if (panel.visibility == View.VISIBLE) updateMeta()
-    }
-}
-
-/** Thin outlined circle used for the info button. */
-private object GradientDrawable2 {
-    fun ring(c: android.content.Context) = android.graphics.drawable.GradientDrawable().apply {
-        shape = android.graphics.drawable.GradientDrawable.OVAL
-        setColor(Color.TRANSPARENT)
-        setStroke(Ui.dp(c, 1), Ui.MUTED)
     }
 }

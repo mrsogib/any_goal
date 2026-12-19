@@ -3,9 +3,9 @@ package com.mrsogib.focus
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.provider.Settings
 import android.graphics.drawable.Drawable
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -16,9 +16,9 @@ import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
-import android.widget.Toast
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 
 /**
  * Session screen settings:
@@ -63,25 +63,15 @@ class SettingsActivity : Activity() {
         root.addView(group)
 
         // Block mode: the way to allow ONLY the chosen apps.
-        root.addView(Switch(this).apply {
-            text = "Block other apps during focus"
-            setTextColor(Ui.TEXT)
-            isChecked = Prefs.block(this@SettingsActivity)
-            setPadding(0, Ui.dp(this@SettingsActivity, 16), 0, Ui.dp(this@SettingsActivity, 4))
-            setOnCheckedChangeListener { _, b ->
-                Prefs.setBlock(this@SettingsActivity, b)
-                if (b && !BlockService.isEnabled(this@SettingsActivity)) askAccessibility()
-            }
+        root.addView(optionSwitch("Block other apps during focus", Prefs.block(this)) { b ->
+            Prefs.setBlock(this, b)
+            if (b && !BlockService.isEnabled(this)) askAccessibility()
         })
         blockStatus = Ui.text(this, "", 12f, Ui.MUTED)
         root.addView(blockStatus)
 
-        root.addView(Switch(this).apply {
-            text = "Strict mode (pin this screen, no apps at all)"
-            setTextColor(Ui.TEXT)
-            isChecked = Prefs.strict(this@SettingsActivity)
-            setPadding(0, Ui.dp(this@SettingsActivity, 16), 0, Ui.dp(this@SettingsActivity, 4))
-            setOnCheckedChangeListener { _, b -> Prefs.setStrict(this@SettingsActivity, b) }
+        root.addView(optionSwitch("Strict mode (pin this screen, no apps at all)", Prefs.strict(this)) { b ->
+            Prefs.setStrict(this, b)
         })
         root.addView(Ui.text(this,
             "Android asks you to confirm screen pinning. While pinned, other apps cannot open " +
@@ -100,6 +90,20 @@ class SettingsActivity : Activity() {
         })
         Ui.applyBars(window)
         loadApps()
+    }
+
+    // CHANGED (what): the two settings switches (Block mode, Strict mode) are created by one
+    // helper, optionSwitch().
+    // (how) it holds the setup both switches shared (label, colour, checked state, 16 dp top
+    // / 4 dp bottom padding, change listener); each switch passes only its label, saved
+    // value and what to do on change. Look and behaviour are the same as before.
+    // (why) the same 8 lines were written out twice.
+    private fun optionSwitch(label: String, on: Boolean, onChange: (Boolean) -> Unit) = Switch(this).apply {
+        text = label
+        setTextColor(Ui.TEXT)
+        isChecked = on
+        setPadding(0, Ui.dp(this@SettingsActivity, 16), 0, Ui.dp(this@SettingsActivity, 4))
+        setOnCheckedChangeListener { _, b -> onChange(b) }
     }
 
     override fun onResume() {

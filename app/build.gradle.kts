@@ -9,7 +9,11 @@ android {
 
     defaultConfig {
         applicationId = "com.mrsogib.focus"
-        minSdk = 26
+        // CHANGED (what): minSdk 26 -> 23 (Android 6). targetSdk and compileSdk stay 34, which
+        // also runs on Android 15 and 16.
+        // (how) every API newer than 23 in the code is behind a Build.VERSION.SDK_INT check.
+        // (why) owner wants Android 6 up to 16 and newer.
+        minSdk = 23
         targetSdk = 34
         // Initial version. Only change when the owner says so.
         versionCode = 1

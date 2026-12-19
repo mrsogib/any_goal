@@ -18,10 +18,10 @@ import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
-import android.widget.Toast
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 
 /** Setup screen. While a session runs, it shows a way back to the calm session screen. */
 class MainActivity : Activity() {
@@ -50,6 +50,13 @@ class MainActivity : Activity() {
     private lateinit var tvStats: TextView
     private lateinit var totalRow: SeekRow
 
+    // CHANGED (what): new flag, true while the Today / Last 7 days text is up to date.
+    // (how) set false on resume and while a session runs; refresh() recomputes the stats
+    // only when it is false and then sets it true.
+    // (why) refresh() runs twice a second and used to read the stats from storage on every
+    // run (14+ reads and 8 date formatters per second). They only change when a session ends.
+    private var statsFresh = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         cfg = Prefs.load(this)
@@ -65,6 +72,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        statsFresh = false   // CHANGED: stats are re-read once when the screen comes back (see statsFresh)
         h.post(loop)
     }
 
@@ -136,12 +144,28 @@ class MainActivity : Activity() {
         setOnCheckedChangeListener { _, b -> onChange(b) }
     }
 
+    // CHANGED (what): build() is split into buildHeader(), buildSetup() and buildStats().
+    // (how) the code of each part moved over unchanged; build() calls them in the same
+    // order as before (header, setup card, stats card) and then applyGroups().
+    // (why) one 100-line function mixed three unrelated parts of the screen.
     private fun build(): View {
         val pad = Ui.dp(this, 20)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
         }
+        buildHeader(root)
+        root.addView(buildSetup())
+        root.addView(buildStats())
+        applyGroups()
+        return ScrollView(this).apply {
+            setBackgroundColor(Ui.BG)
+            addView(root)
+        }
+    }
+
+    /** Title, phase, big time, progress bar, info line and the Start / Stop / Open buttons. */
+    private fun buildHeader(root: LinearLayout) {
         root.addView(Ui.text(this, "Any Goal", 22f, Ui.TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
 
         tvPhase = Ui.text(this, "READY", 13f, Ui.MUTED).apply {
@@ -178,8 +202,10 @@ class MainActivity : Activity() {
         }
         root.addView(btnOpen, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 48)).apply { topMargin = Ui.dp(this@MainActivity, 8) })
+    }
 
-        // ----- setup (hidden while a session runs) -----
+    /** The setup card (hidden while a session runs). */
+    private fun buildSetup(): LinearLayout {
         setupBox = card()
         setupBox.addView(toggle("Pomodoro mode (focus + breaks)", cfg.pomodoro) {
             update(cfg.copy(pomodoro = it)); applyGroups()
@@ -223,18 +249,15 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 48)).apply {
             topMargin = Ui.dp(this@MainActivity, 12)
         })
-        root.addView(setupBox)
+        return setupBox
+    }
 
+    /** The "Today / Last 7 days" card. */
+    private fun buildStats(): LinearLayout {
         val stats = card()
         tvStats = Ui.text(this, "", 14f, Ui.TEXT).apply { setLineSpacing(0f, 1.3f) }
         stats.addView(tvStats)
-        root.addView(stats)
-
-        applyGroups()
-        return ScrollView(this).apply {
-            setBackgroundColor(Ui.BG)
-            addView(root)
-        }
+        return stats
     }
 
     private fun applyGroups() {
@@ -244,7 +267,12 @@ class MainActivity : Activity() {
 
     private fun send(action: String) {
         val i = Intent(this, FocusService::class.java).setAction(action)
-        if (action == FocusService.ACTION_START) startForegroundService(i) else startService(i)
+        // CHANGED (what): startForegroundService only on Android 8+, plain startService below.
+        // (how) added the SDK_INT check to the same condition.
+        // (why) startForegroundService does not exist on Android 6 and 7, where startService
+        // is the correct call (FocusService calls startForeground itself).
+        if (action == FocusService.ACTION_START && Build.VERSION.SDK_INT >= 26) startForegroundService(i)
+        else startService(i)
     }
 
     private fun onMain() {
@@ -266,6 +294,7 @@ class MainActivity : Activity() {
     private fun refresh() {
         val s = FocusState
         val running = s.phase != Phase.IDLE
+        if (running) statsFresh = false   // CHANGED: a session is on, so the stats will change when it ends
         setupBox.visibility = if (running) View.GONE else View.VISIBLE
         btnStop.visibility = if (running) View.VISIBLE else View.GONE
         btnOpen.visibility = if (running) View.VISIBLE else View.GONE
@@ -296,9 +325,15 @@ class MainActivity : Activity() {
                 "Up to ${dur(cfg.totalMin)} · ${cfg.focusMin} min focus, ${cfg.shortMin} min breaks"
             else "One ${dur(cfg.totalMin)} block · reminder every ${cfg.remindMin} min"
             btnMain.text = "Start"
-            val (min, n) = Prefs.today(this)
-            tvStats.text = "Today: $min min focused · $n session${if (n == 1) "" else "s"}\n" +
-                "Last 7 days: ${Prefs.week(this)} min"
+            // CHANGED (what): the stats text is rebuilt only when statsFresh is false.
+            // (how) same text as before, wrapped in the flag check.
+            // (why) see statsFresh: avoids re-reading storage every 500 ms.
+            if (!statsFresh) {
+                val (min, n) = Prefs.today(this)
+                tvStats.text = "Today: $min min focused · $n session${if (n == 1) "" else "s"}\n" +
+                    "Last 7 days: ${Prefs.week(this)} min"
+                statsFresh = true
+            }
         }
     }
 }

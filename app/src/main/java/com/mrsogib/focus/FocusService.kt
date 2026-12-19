@@ -34,6 +34,11 @@ class FocusService : Service() {
         private const val CH_QUIET = "quiet"
         private const val ID_RUN = 1
         private const val ID_ALERT = 2
+
+        // CHANGED (what): one shared constant for the PendingIntent flags.
+        // (how) FLAG_IMMUTABLE or FLAG_UPDATE_CURRENT, exactly the flags used before.
+        // (why) the same two-flag expression was repeated in openIntent() and actionIntent().
+        private const val PI_FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -222,6 +227,12 @@ class FocusService : Service() {
     // ---------- notifications ----------
 
     private fun createChannels() {
+        // CHANGED (what): channels are created only on Android 8+ (API 26).
+        // (how) early return below that; the notifications get their importance, sound and
+        // vibration directly from builder() instead.
+        // (why) notification channels do not exist on Android 6 and 7, so the old code
+        // would crash there.
+        if (Build.VERSION.SDK_INT < 26) return
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CH_RUN, "Running timer", NotificationManager.IMPORTANCE_LOW)
@@ -241,18 +252,35 @@ class FocusService : Service() {
         )
     }
 
+    // CHANGED (what): one builder() helper creates every notification builder.
+    // (how) Android 8+ uses the channel; Android 6/7 get the same behaviour set on the
+    // notification: low priority for the running timer, high priority with default sound
+    // and the same vibration for break alerts, no sound or vibration for the silent kind.
+    // (why) Notification.Builder(context, channelId) only exists from Android 8.
+    @Suppress("DEPRECATION")
+    private fun builder(channel: String): Notification.Builder {
+        if (Build.VERSION.SDK_INT >= 26) return Notification.Builder(this, channel)
+        val b = Notification.Builder(this)
+        when (channel) {
+            CH_RUN -> b.setPriority(Notification.PRIORITY_LOW)
+            CH_ALERT -> b.setPriority(Notification.PRIORITY_HIGH)
+                .setDefaults(Notification.DEFAULT_SOUND)
+                .setVibrate(longArrayOf(0, 300, 200, 300))
+            else -> b.setPriority(Notification.PRIORITY_DEFAULT)
+        }
+        return b
+    }
+
     /** During a session, tapping a notification returns to the calm session screen. */
     private fun openIntent(): PendingIntent {
         val cls = if (FocusState.phase != Phase.IDLE) SessionActivity::class.java else MainActivity::class.java
         return PendingIntent.getActivity(
-            this, 0, Intent(this, cls),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            this, 0, Intent(this, cls), PI_FLAGS
         )
     }
 
     private fun actionIntent(action: String, code: Int): PendingIntent = PendingIntent.getService(
-        this, code, Intent(this, FocusService::class.java).setAction(action),
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        this, code, Intent(this, FocusService::class.java).setAction(action), PI_FLAGS
     )
 
     private fun action(title: String, action: String, code: Int): Notification.Action =
@@ -268,7 +296,7 @@ class FocusService : Service() {
             Phase.LONG -> "Long break"
             else -> "Focus"
         }
-        val b = Notification.Builder(this, CH_RUN)
+        val b = builder(CH_RUN)
             .setSmallIcon(R.drawable.ic_stat)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -284,9 +312,15 @@ class FocusService : Service() {
                 .format(Date(System.currentTimeMillis() + (s.sessionEnd - now)))
             // The system draws the live countdown, so no per-second updates are needed.
             b.setContentTitle(label).setContentText("Session ends at $endClock")
-                .setUsesChronometer(true)
-                .setChronometerCountDown(true)
-                .setWhen(System.currentTimeMillis() + (s.phaseEnd - now))
+            // CHANGED (what): the live countdown in the notification is set only on Android 7+.
+            // (how) the three calls moved inside an API 24 check; text is unchanged.
+            // (why) setChronometerCountDown does not exist on Android 6, which still shows
+            // the title and the "Session ends at" time.
+            if (Build.VERSION.SDK_INT >= 24) {
+                b.setUsesChronometer(true)
+                    .setChronometerCountDown(true)
+                    .setWhen(System.currentTimeMillis() + (s.phaseEnd - now))
+            }
             b.addAction(action("Pause", ACTION_PAUSE, 2))
         }
         b.addAction(action("Stop", ACTION_STOP, 3))
@@ -298,7 +332,7 @@ class FocusService : Service() {
     }
 
     private fun alert(title: String, text: String) {
-        val n = Notification.Builder(this, if (cfg.sound) CH_ALERT else CH_QUIET)
+        val n = builder(if (cfg.sound) CH_ALERT else CH_QUIET)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(title)
             .setContentText(text)

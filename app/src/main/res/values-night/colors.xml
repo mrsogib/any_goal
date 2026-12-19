@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- CHANGED (what): comment only.
+         (how) says this colour must equal Ui.BG in Ui.kt (dark palette).
+         (why) it is the window background seen before the screen draws; if the two differ
+         there is a visible flash at start. -->
     <color name="bg">#FF101114</color>
 </resources>

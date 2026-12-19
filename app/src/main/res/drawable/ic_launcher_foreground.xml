@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- CHANGED (what): new app icon foreground, the focus (crosshair) logo as white outlines.
+     (how) a 108 x 108 adaptive-icon canvas; everything sits inside the central 66 x 66 safe
+     zone so no launcher shape (circle, squircle, square) cuts it. Four parts: outer ring in
+     four arcs, inner ring, centre dot, four round-ended ticks. Shapes measured from the
+     supplied logo; its grey corner edge and dark disc are left out on purpose.
+     (why) owner wants this logo as the app icon on a blue gradient background. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2.1"
+        android:pathData="M75.26,51.54A21.4,21.4 0 0 0 56.46,32.74 M51.54,32.74A21.4,21.4 0 0 0 32.74,51.54 M32.74,56.46A21.4,21.4 0 0 0 51.54,75.26 M56.46,75.26A21.4,21.4 0 0 0 75.26,56.46" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2.1"
+        android:pathData="M54.0,44.1a9.9,9.9 0 1,1 0,19.8a9.9,9.9 0 1,1 0,-19.8z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M54.0,49.7a4.3,4.3 0 1,1 0,8.6a4.3,4.3 0 1,1 0,-8.6z" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2.1"
+        android:strokeLineCap="round" android:pathData="M54.00,39.00L54.00,24.10 M69.00,54.00L83.90,54.00 M54.00,69.00L54.00,83.90 M39.00,54.00L24.10,54.00" />
+</vector>

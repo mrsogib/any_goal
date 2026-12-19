@@ -5,6 +5,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 /** User settings. totalMin is the hard cap for one session (max 180 = 3 hours). */
 data class Config(
@@ -25,16 +26,27 @@ data class Config(
 object Prefs {
     private fun sp(c: Context) = c.getSharedPreferences("focus", Context.MODE_PRIVATE)
 
+    // ---------- timer settings ----------
+
+    // CHANGED (what): load() now fills Config with named arguments.
+    // (how) same keys, same defaults, same order of reads; only "pomodoro = ..." etc. added.
+    // (why) twelve positional values in a row are easy to swap by mistake when edited later.
     fun load(c: Context): Config {
         val p = sp(c)
         val d = Config()
         return Config(
-            p.getBoolean("pomo", d.pomodoro), p.getInt("total", d.totalMin),
-            p.getInt("focus", d.focusMin), p.getInt("short", d.shortMin),
-            p.getInt("long", d.longMin), p.getInt("remind", d.remindMin),
-            p.getBoolean("water", d.water), p.getBoolean("move", d.move),
-            p.getBoolean("walk", d.walk), p.getBoolean("eyes", d.eyes),
-            p.getBoolean("sound", d.sound), p.getBoolean("keepOn", d.keepOn)
+            pomodoro = p.getBoolean("pomo", d.pomodoro),
+            totalMin = p.getInt("total", d.totalMin),
+            focusMin = p.getInt("focus", d.focusMin),
+            shortMin = p.getInt("short", d.shortMin),
+            longMin = p.getInt("long", d.longMin),
+            remindMin = p.getInt("remind", d.remindMin),
+            water = p.getBoolean("water", d.water),
+            move = p.getBoolean("move", d.move),
+            walk = p.getBoolean("walk", d.walk),
+            eyes = p.getBoolean("eyes", d.eyes),
+            sound = p.getBoolean("sound", d.sound),
+            keepOn = p.getBoolean("keepOn", d.keepOn)
         )
     }
 
@@ -49,7 +61,24 @@ object Prefs {
             .apply()
     }
 
-    private fun day(ts: Long) = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(ts))
+    // ---------- stats ----------
+
+    // CHANGED (what): the day key ("20261219") comes from one cached SimpleDateFormat per
+    // thread instead of a new one on every call.
+    // (how) ThreadLocal keeps it thread-safe; the time zone is refreshed on each use so a
+    // changed phone time zone still gives the right day, exactly like before. Same
+    // "yyyyMMdd" keys, so old stats stay. java.time was NOT used because it needs Android 8.
+    // (why) the old code built a new formatter on every call; week() did that seven times,
+    // and the main screen used to call week() twice a second.
+    private val DAY_FMT = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue() = SimpleDateFormat("yyyyMMdd", Locale.US)
+    }
+
+    private fun day(ts: Long): String {
+        val f = DAY_FMT.get()!!
+        f.timeZone = TimeZone.getDefault()
+        return f.format(Date(ts))
+    }
 
     /** Adds a finished/stopped session to today's stats. Under 1 minute is ignored. */
     fun addSession(c: Context, focusedMs: Long) {
@@ -97,8 +126,14 @@ object Prefs {
 
     fun hasCustomName(c: Context, pkg: String) = sp(c).getString("nm_$pkg", null) != null
 
+    // CHANGED (what): setDefaultLabel skips the write when the label is already saved.
+    // (how) compares with the stored value first and returns early.
+    // (why) the settings list called this for every allowed app each time it opened, which
+    // queued a disk write per app for no change.
     fun setDefaultLabel(c: Context, pkg: String, label: String) {
-        sp(c).edit().putString("dl_$pkg", label).apply()
+        val p = sp(c)
+        if (p.getString("dl_$pkg", null) == label) return
+        p.edit().putString("dl_$pkg", label).apply()
     }
 
     /** Blank name = back to the app's own name. */
