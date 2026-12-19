@@ -18,6 +18,7 @@ import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.Toast
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
@@ -52,9 +53,9 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         cfg = Prefs.load(this)
-        window.statusBarColor = Ui.BG
-        window.navigationBarColor = Ui.BG
+        Ui.init(this)
         setContentView(build())
+        Ui.applyBars(window)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -141,7 +142,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
         }
-        root.addView(Ui.text(this, "Focus", 22f, Ui.TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
+        root.addView(Ui.text(this, "Any Goal", 22f, Ui.TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
 
         tvPhase = Ui.text(this, "READY", 13f, Ui.MUTED).apply {
             gravity = Gravity.CENTER
@@ -154,7 +155,7 @@ class MainActivity : Activity() {
         }
         bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
-            progressBackgroundTintList = ColorStateList.valueOf(0xFF2A2D34.toInt())
+            progressBackgroundTintList = ColorStateList.valueOf(Ui.TRACK)
         }
         tvInfo = Ui.text(this, "", 13f, Ui.MUTED).apply {
             gravity = Gravity.CENTER
@@ -167,12 +168,12 @@ class MainActivity : Activity() {
             setPadding(0, Ui.dp(this@MainActivity, 16), 0, 0)
         }
         btnMain = Ui.button(this, "Start", Ui.ACCENT) { onMain() }
-        btnStop = Ui.button(this, "Stop", 0xFF3A3D45.toInt()) { send(FocusService.ACTION_STOP) }
+        btnStop = Ui.button(this, "Stop", Ui.BTN2, Ui.TEXT) { send(FocusService.ACTION_STOP) }
         val lp = { LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1f).apply { marginEnd = Ui.dp(this@MainActivity, 8) } }
         btns.addView(btnMain, lp())
         btns.addView(btnStop, lp())
         root.addView(btns)
-        btnOpen = Ui.button(this, "Open focus screen", 0xFF2A2D34.toInt()) {
+        btnOpen = Ui.button(this, "Open focus screen", Ui.BTN2, Ui.TEXT) {
             startActivity(Intent(this, SessionActivity::class.java))
         }
         root.addView(btnOpen, LinearLayout.LayoutParams(
@@ -217,7 +218,7 @@ class MainActivity : Activity() {
         setupBox.addView(check("Rest your eyes", cfg.eyes) { update(cfg.copy(eyes = it)) })
         setupBox.addView(toggle("Sound and vibration", cfg.sound) { update(cfg.copy(sound = it)) })
         setupBox.addView(toggle("Keep screen on", cfg.keepOn) { update(cfg.copy(keepOn = it)) })
-        setupBox.addView(Ui.button(this, "Session screen settings", 0xFF2A2D34.toInt()) {
+        setupBox.addView(Ui.button(this, "Session screen settings", Ui.BTN2, Ui.TEXT) {
             startActivity(Intent(this, SettingsActivity::class.java))
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 48)).apply {
             topMargin = Ui.dp(this@MainActivity, 12)
@@ -250,6 +251,10 @@ class MainActivity : Activity() {
         val s = FocusState
         when {
             s.phase == Phase.IDLE -> {
+                if (Prefs.block(this) && !BlockService.isEnabled(this)) {
+                    Toast.makeText(this, "Block mode is on, but Accessibility is off for Any Goal",
+                        Toast.LENGTH_LONG).show()
+                }
                 send(FocusService.ACTION_START)
                 startActivity(Intent(this, SessionActivity::class.java))
             }

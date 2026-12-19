@@ -15,7 +15,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextClock
@@ -32,7 +31,8 @@ import android.widget.TextView
 class SessionActivity : Activity() {
 
     companion object {
-        private const val BAR_DP = 56
+        private const val BAR_DP = 56      // top bar and every app row share this height
+        private const val PER_ROW = 5       // apps per row, 2 rows max
         private const val HIDE_MS = 2000L
         private const val MSG_EVERY_MS = 45_000L
     }
@@ -54,8 +54,7 @@ class SessionActivity : Activity() {
     private lateinit var panel: LinearLayout
     private lateinit var meta: TextView
     private lateinit var btnPause: TextView
-    private lateinit var row: LinearLayout
-    private lateinit var rowScroll: HorizontalScrollView
+    private lateinit var rowBox: LinearLayout   // bottom area: up to 2 rows x 5 apps
 
     private var shown = ""
     private var msgIdx = 0
@@ -74,10 +73,10 @@ class SessionActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         cfg = Prefs.load(this)
-        window.statusBarColor = Ui.BG
-        window.navigationBarColor = Ui.BG
+        Ui.init(this)
         if (cfg.keepOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(build())
+        Ui.applyBars(window)
     }
 
     private fun build(): View {
@@ -87,7 +86,7 @@ class SessionActivity : Activity() {
         // Calm message in the middle.
         msg = TextView(this).apply {
             textSize = 22f
-            setTextColor(0xFFC9CCD2.toInt())
+            setTextColor(Ui.CALM)
             typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
             gravity = Gravity.CENTER
             setLineSpacing(0f, 1.25f)
@@ -106,7 +105,7 @@ class SessionActivity : Activity() {
         val clock = TextClock(this).apply {
             format12Hour = "h:mm"
             format24Hour = "H:mm"
-            textSize = 15f
+            textSize = 20f
             setTextColor(Ui.MUTED)
             typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
         }
@@ -155,19 +154,11 @@ class SessionActivity : Activity() {
             rightMargin = Ui.dp(this@SessionActivity, 12)
         })
 
-        // Thin bottom bar: allowed apps (same height as the top bar).
-        row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-        rowScroll = HorizontalScrollView(this).apply {
-            isFillViewport = true
-            isHorizontalScrollBarEnabled = false
-            addView(row, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        }
-        root.addView(rowScroll, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, bar, Gravity.BOTTOM))
+        // Bottom area: allowed apps, 5 per row, 2 rows at most. Each row is as tall
+        // as the top bar. Plain layouts (no scrolling) so the apps are always visible.
+        rowBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(rowBox, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         return root
     }
 
@@ -214,37 +205,53 @@ class SessionActivity : Activity() {
     // ---------- allowed apps ----------
 
     private fun buildRow(strict: Boolean) {
-        row.removeAllViews()
-        rowScroll.visibility = if (strict) View.GONE else View.VISIBLE
+        rowBox.removeAllViews()
+        rowBox.visibility = if (strict) View.GONE else View.VISIBLE
         if (strict) return
         val mode = Prefs.appMode(this)   // 0 icon, 1 name, 2 both
-        for (pkg in Prefs.allowed(this)) {
+        val rowH = Ui.dp(this, BAR_DP)
+        val cellW = resources.displayMetrics.widthPixels / PER_ROW
+        val cells = mutableListOf<View>()
+        for (pkg in Prefs.allowed(this).take(PER_ROW * 2)) {
             val icon = try { packageManager.getApplicationIcon(pkg) }
             catch (e: PackageManager.NameNotFoundException) { continue }
-            val item = LinearLayout(this).apply {
+            val cell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(Ui.dp(this@SessionActivity, 14), 0, Ui.dp(this@SessionActivity, 14), 0)
                 setOnClickListener { openApp(pkg) }
             }
             if (mode != 1) {
                 val size = Ui.dp(this, if (mode == 0) 32 else 26)
-                item.addView(ImageView(this).apply { setImageDrawable(icon) },
+                cell.addView(ImageView(this).apply { setImageDrawable(icon) },
                     LinearLayout.LayoutParams(size, size))
             }
             if (mode != 0) {
-                item.addView(TextView(this).apply {
+                cell.addView(TextView(this).apply {
                     text = Prefs.appName(this@SessionActivity, pkg)
                     textSize = if (mode == 1) 13f else 10f
                     setTextColor(Ui.MUTED)
                     maxLines = 1
-                    maxWidth = Ui.dp(this@SessionActivity, 84)
+                    maxWidth = cellW - Ui.dp(this@SessionActivity, 8)
                     ellipsize = android.text.TextUtils.TruncateAt.END
                     gravity = Gravity.CENTER
                 })
             }
-            row.addView(item, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            cells.add(cell)
+        }
+        if (cells.isEmpty()) {
+            // Faint hint so an empty row is never a mystery.
+            rowBox.addView(Ui.text(this, "Allow apps in settings", 12f, Ui.HINT).apply {
+                gravity = Gravity.CENTER
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rowH))
+            return
+        }
+        for (chunk in cells.chunked(PER_ROW)) {
+            val line = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            for (c in chunk) line.addView(c, LinearLayout.LayoutParams(cellW, rowH))
+            rowBox.addView(line, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rowH))
         }
     }
 

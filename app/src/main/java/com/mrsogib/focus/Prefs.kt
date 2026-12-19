@@ -115,4 +115,8 @@ object Prefs {
     /** Strict = screen pinning, no other apps can be opened during a session. */
     fun strict(c: Context): Boolean = sp(c).getBoolean("strict", false)
     fun setStrict(c: Context, b: Boolean) { sp(c).edit().putBoolean("strict", b).apply() }
+
+    /** Block mode: bring the session screen back when a non-allowed app opens (needs Accessibility). */
+    fun block(c: Context): Boolean = sp(c).getBoolean("block", false)
+    fun setBlock(c: Context, b: Boolean) { sp(c).edit().putBoolean("block", b).apply() }
 }

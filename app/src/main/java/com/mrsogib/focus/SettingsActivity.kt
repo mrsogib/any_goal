@@ -3,6 +3,7 @@ package com.mrsogib.focus
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.provider.Settings
 import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.view.Gravity
@@ -15,6 +16,7 @@ import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
+import android.widget.Toast
 import android.widget.Switch
 import android.widget.TextView
 
@@ -29,12 +31,12 @@ class SettingsActivity : Activity() {
     private class AppItem(val pkg: String, val label: String, val icon: Drawable)
 
     private lateinit var list: LinearLayout
+    private lateinit var blockStatus: TextView
     private val allowed = mutableListOf<String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Ui.BG
-        window.navigationBarColor = Ui.BG
+        Ui.init(this)
         allowed.addAll(Prefs.allowed(this))
 
         val pad = Ui.dp(this, 20)
@@ -60,8 +62,22 @@ class SettingsActivity : Activity() {
         group.setOnCheckedChangeListener { _, id -> Prefs.setAppMode(this, id - 100) }
         root.addView(group)
 
+        // Block mode: the way to allow ONLY the chosen apps.
         root.addView(Switch(this).apply {
-            text = "Strict mode (pin this screen, no apps)"
+            text = "Block other apps during focus"
+            setTextColor(Ui.TEXT)
+            isChecked = Prefs.block(this@SettingsActivity)
+            setPadding(0, Ui.dp(this@SettingsActivity, 16), 0, Ui.dp(this@SettingsActivity, 4))
+            setOnCheckedChangeListener { _, b ->
+                Prefs.setBlock(this@SettingsActivity, b)
+                if (b && !BlockService.isEnabled(this@SettingsActivity)) askAccessibility()
+            }
+        })
+        blockStatus = Ui.text(this, "", 12f, Ui.MUTED)
+        root.addView(blockStatus)
+
+        root.addView(Switch(this).apply {
+            text = "Strict mode (pin this screen, no apps at all)"
             setTextColor(Ui.TEXT)
             isChecked = Prefs.strict(this@SettingsActivity)
             setPadding(0, Ui.dp(this@SettingsActivity, 16), 0, Ui.dp(this@SettingsActivity, 4))
@@ -71,7 +87,7 @@ class SettingsActivity : Activity() {
             "Android asks you to confirm screen pinning. While pinned, other apps cannot open " +
                 "and the app row is hidden.", 12f, Ui.MUTED))
 
-        root.addView(Ui.text(this, "Allowed apps", 14f, Ui.MUTED).apply {
+        root.addView(Ui.text(this, "Allowed apps (up to 10, 5 per row)", 14f, Ui.MUTED).apply {
             setPadding(0, Ui.dp(this@SettingsActivity, 24), 0, Ui.dp(this@SettingsActivity, 8))
         })
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -82,7 +98,28 @@ class SettingsActivity : Activity() {
             setBackgroundColor(Ui.BG)
             addView(root)
         })
+        Ui.applyBars(window)
         loadApps()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        blockStatus.text = if (BlockService.isEnabled(this))
+            "Accessibility is on. Only allowed apps open during focus time."
+        else "Accessibility is off. Switch it on for Any Goal so blocking can work."
+    }
+
+    private fun askAccessibility() {
+        AlertDialog.Builder(this)
+            .setTitle("Turn on Any Goal in Accessibility")
+            .setMessage("Open Accessibility settings, find Any Goal (Installed apps), and switch it on. " +
+                "It is used only during focus time, to bring you back from apps that are not allowed.\n\n" +
+                "If Android says \"Restricted setting\": App info > top-right menu > Allow restricted settings, then try again.")
+            .setPositiveButton("Open settings") { _, _ ->
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+            .setNegativeButton("Later", null)
+            .show()
     }
 
     @Suppress("DEPRECATION")
@@ -124,6 +161,11 @@ class SettingsActivity : Activity() {
                 isChecked = a.pkg in allowed
                 setOnCheckedChangeListener { _, on ->
                     if (on) {
+                        if (a.pkg !in allowed && allowed.size >= 10) {
+                            Toast.makeText(this@SettingsActivity, "Up to 10 apps (5 per row)", Toast.LENGTH_SHORT).show()
+                            isChecked = false
+                            return@setOnCheckedChangeListener
+                        }
                         if (a.pkg !in allowed) allowed.add(a.pkg)
                         Prefs.setDefaultLabel(this@SettingsActivity, a.pkg, a.label)
                     } else {
