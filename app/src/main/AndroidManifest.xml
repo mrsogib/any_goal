@@ -6,11 +6,22 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- CHANGED (what): "Display over other apps".
+         (how) the user allows it once in Android settings (Session screen settings opens the
+         right page). Block mode then covers the screen with a real overlay window.
+         (why) owner wants no glimpse of system screens while blocking. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
     <!-- Lets the app list launchable apps (Android 11+) without the broad all-apps permission. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <!-- CHANGED: also lets the app find the phone's default dialer (Android 11+), which is
+             allowed on the session screen from the start. -->
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
         </intent>
     </queries>
 

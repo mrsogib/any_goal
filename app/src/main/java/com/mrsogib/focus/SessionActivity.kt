@@ -1,7 +1,6 @@
 package com.mrsogib.focus
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
@@ -9,6 +8,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -21,49 +22,40 @@ import android.widget.TextView
 
 /**
  * The calm screen shown for the whole session:
- *  - almost blank, only a soft message (no countdown up front)
- *  - thin top bar: small clock (left) and an info button (right)
- *  - thin bottom bar: the apps the user allowed
- * Owner rules: both bars have the SAME height (BAR_DP); the info panel hides itself
- * after 2 seconds unless the user taps the button again first.
+ *  - an empty middle (only a gentle break idea appears there during a break)
+ *  - thin top bar: a big, light clock (left) and an info button (right)
+ *  - bottom area: the apps the user placed on the 10 slots (5 per row, 2 rows)
+ * Owner rules: the top bar and every app row have the SAME height (BAR_DP); the info button
+ * shows only the time left at the moment of the press (no countdown) and hides after 2 seconds;
+ * the clock's digits are as tall as the app icons; no pause and no end during a session.
  */
 class SessionActivity : Activity() {
 
     companion object {
         private const val BAR_DP = 56      // top bar and every app row share this height
-        private const val PER_ROW = 5       // apps per row, 2 rows max
+        private const val PER_ROW = 5      // apps per row, 2 rows max (10 slots)
         private const val HIDE_MS = 2000L
-        private const val MSG_EVERY_MS = 45_000L
-        // CHANGED (what): the calm messages moved from a per-screen field into the companion.
-        // (how) same seven texts, same order; refresh() now reads CALM_MESSAGES.
-        // (why) the list never changes, so it is built once instead of for every screen,
-        // and all constants of this screen sit together.
-        private val CALM_MESSAGES = listOf(
-            "Breathe in slowly.\nOne thing at a time.",
-            "You're doing well.\nStay with it, gently.",
-            "No rush.\nJust the next small step.",
-            "Let your shoulders drop.",
-            "This quiet time is yours.",
-            "Steady and soft.\nThat is enough.",
-            "It's okay to go slowly."
-        )
+
+        // CHANGED (what): one place for the icon size, also used for the clock.
+        // (how) 32 dp when only icons show, 26 dp when names show too (same sizes as before).
+        // (why) the clock's digits must be exactly as tall as an app icon.
+        private fun iconDp(mode: Int) = if (mode == 0) 32 else 26
+
+        // Height of the digits compared with the text size of the light sans-serif font.
+        private const val DIGIT_RATIO = 0.71f
     }
 
     private val h = Handler(Looper.getMainLooper())
     private val born = SystemClock.elapsedRealtime()
 
-    private lateinit var cfg: Config
-    private lateinit var msg: TextView
+    private lateinit var clock: TextClock
+    private lateinit var tipView: TextView
     private lateinit var panel: LinearLayout
     private lateinit var meta: TextView
-    private lateinit var btnPause: TextView
-    private lateinit var rowBox: LinearLayout   // bottom area: up to 2 rows x 5 apps
+    private lateinit var rowBox: LinearLayout   // bottom area: up to 2 rows x 5 slots
 
     private var shown = ""
-    private var msgIdx = 0
-    private var lastChange = born
     private var locked = false
-    private var dialogOpen = false
 
     private val loop = object : Runnable {
         override fun run() {
@@ -75,12 +67,11 @@ class SessionActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        cfg = Prefs.load(this)
         Ui.init(this)
-        if (cfg.keepOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Prefs.load(this).keepOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(build())
         Ui.applyBars(window)
-        // CHANGED: draw under the bars and cut-out (no black strip); see Ui.edgeToEdge.
+        // Draw under the bars and cut-out (no black strip); see Ui.edgeToEdge.
         // Runs after applyBars on purpose (applyBars sets the system flags from zero).
         Ui.edgeToEdge(window)
     }
@@ -88,12 +79,16 @@ class SessionActivity : Activity() {
     private fun build(): View {
         val bar = Ui.dp(this, BAR_DP)
         val root = FrameLayout(this).apply { setBackgroundColor(Ui.BG) }
-        // CHANGED: constant padding for the bars and cut-out, so nothing moves when the
-        // navigation keys show or hide; see Ui.padForBars.
+        // Constant padding for the bars and cut-out, so nothing moves when the navigation
+        // keys show or hide; see Ui.padForBars.
         Ui.padForBars(root)
 
-        // Calm message in the middle.
-        msg = TextView(this).apply {
+        // CHANGED (what): the calm messages ("Breathe in slowly." ...) are gone. The middle
+        // only shows a break idea while a break is on.
+        // (how) the seven texts and the 45 s rotation were removed; this view is kept for the
+        // break idea only and is empty otherwise.
+        // (why) owner asked for the center texts to go.
+        tipView = TextView(this).apply {
             textSize = 22f
             setTextColor(Ui.CALM)
             typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
@@ -102,38 +97,39 @@ class SessionActivity : Activity() {
             setPadding(Ui.dp(this@SessionActivity, 40), 0, Ui.dp(this@SessionActivity, 40), 0)
             alpha = 0f
         }
-        root.addView(msg, FrameLayout.LayoutParams(
+        root.addView(tipView, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
 
         addTopBar(root, bar)
         addInfoPanel(root, bar)
 
-        // Bottom area: allowed apps, 5 per row, 2 rows at most. Each row is as tall
-        // as the top bar. Plain layouts (no scrolling) so the apps are always visible.
+        // Bottom area: the slots, 5 per row, 2 rows at most. Each row is as tall as the
+        // top bar. Plain layouts (no scrolling) so the apps are always visible.
         rowBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(rowBox, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         return root
     }
 
-    // CHANGED (what): the top bar and the info panel are built in addTopBar() and
-    // addInfoPanel() instead of inside build().
-    // (how) the code moved over unchanged, called in the same order (message, top bar,
-    // panel, app rows) so the layering on screen is the same.
-    // (why) build() was one 90-line function; each part is now readable on its own.
-    /** Thin top bar: clock left, info button right. */
+    /** Thin top bar: big clock left, info button right. */
     private fun addTopBar(root: FrameLayout, bar: Int) {
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(Ui.dp(this@SessionActivity, 16), 0, Ui.dp(this@SessionActivity, 12), 0)
         }
-        val clock = TextClock(this).apply {
+        // CHANGED (what): the clock is big, light (not bold) and its digits are as tall as an
+        // app icon (text size set in sizeClock, from onResume).
+        // (how) light font, no extra font padding, slightly tighter letters as is usual for
+        // large light text (letter spacing -0.02 em).
+        // (why) owner wants a bigger, calmer clock that matches the icon height.
+        clock = TextClock(this).apply {
             format12Hour = "h:mm"
             format24Hour = "H:mm"
-            textSize = 20f
             setTextColor(Ui.MUTED)
             typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+            includeFontPadding = false
+            letterSpacing = -0.02f
         }
         top.addView(clock, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val info = TextView(this).apply {
@@ -142,13 +138,23 @@ class SessionActivity : Activity() {
             gravity = Gravity.CENTER
             setTextColor(Ui.MUTED)
             background = Ui.ring(this@SessionActivity)
-            setOnClickListener { toggle() }
+            setOnClickListener { showLeft() }
         }
         top.addView(info, LinearLayout.LayoutParams(Ui.dp(this, 30), Ui.dp(this, 30)))
         root.addView(top, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, bar, Gravity.TOP))
     }
 
+    /** Text size so the clock's digits are as tall as the app icons in the current label mode. */
+    private fun sizeClock(mode: Int) {
+        val digitPx = Ui.dp(this, iconDp(mode))
+        clock.setTextSize(TypedValue.COMPLEX_UNIT_PX, digitPx / DIGIT_RATIO)
+    }
+
+    // CHANGED (what): the info panel holds one line, the time left, and no buttons.
+    // (how) Pause, End, round and "focused so far" are removed; the text is set when the
+    // button is pressed and does not tick.
+    // (why) owner wants only the time left at that instant, and no pause or end.
     /** Info panel: appears under the button, hides itself after 2 s. */
     private fun addInfoPanel(root: FrameLayout, bar: Int) {
         panel = LinearLayout(this).apply {
@@ -158,23 +164,8 @@ class SessionActivity : Activity() {
             background = Ui.rounded(this@SessionActivity, Ui.CARD, 14)
             visibility = View.GONE
         }
-        meta = Ui.text(this, "", 14f, Ui.TEXT).apply { setLineSpacing(0f, 1.3f) }
+        meta = Ui.text(this, "", 16f, Ui.TEXT)
         panel.addView(meta)
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, Ui.dp(this@SessionActivity, 10), 0, 0)
-        }
-        btnPause = Ui.text(this, "Pause", 14f, Ui.ACCENT).apply {
-            setPadding(0, Ui.dp(this@SessionActivity, 6), Ui.dp(this@SessionActivity, 20), Ui.dp(this@SessionActivity, 6))
-            setOnClickListener { pauseOrResume() }
-        }
-        val end = Ui.text(this, "End", 14f, Ui.MUTED).apply {
-            setPadding(0, Ui.dp(this@SessionActivity, 6), 0, Ui.dp(this@SessionActivity, 6))
-            setOnClickListener { confirmEnd() }
-        }
-        actions.addView(btnPause)
-        actions.addView(end)
-        panel.addView(actions)
         root.addView(panel, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.TOP or Gravity.END).apply {
@@ -191,6 +182,7 @@ class SessionActivity : Activity() {
         if (strict && !locked) {
             try { startLockTask(); locked = true } catch (e: Exception) { /* pinning refused */ }
         }
+        sizeClock(Prefs.appMode(this))
         buildRow(strict)
         h.post(loop)
     }
@@ -200,9 +192,22 @@ class SessionActivity : Activity() {
         super.onPause()
     }
 
+    // CHANGED (what): when the user leaves with Home or Recents, the plate goes up at once.
+    // (how) onUserLeaveHint runs BEFORE the other screen is drawn; it asks BlockService to
+    // show the plate (only if Block mode is on and a focus phase is running). Opening an
+    // allowed app from the row does not trigger it (openApp sets NO_USER_ACTION).
+    // (why) so Home or Recents never show through for even a moment.
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        BlockService.cover()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) Ui.hideBars(window)
+        if (hasFocus) {
+            Ui.hideBars(window)
+            BlockService.uncover()   // this screen is in front and drawn: the plate can go
+        }
     }
 
     override fun onDestroy() {
@@ -223,8 +228,13 @@ class SessionActivity : Activity() {
         }
     }
 
-    // ---------- allowed apps ----------
+    // ---------- apps on the slots ----------
 
+    // CHANGED (what): the row shows the 10 slots in their places, gaps included.
+    // (how) slot 1-5 is the first row, 6-10 the second; an empty slot (or an app that is no
+    // longer installed) is a blank cell. Rows start at the first row and stop at the last row
+    // that has an app, so a single row sits at the bottom as before.
+    // (why) owner places the apps by hand, so their position must stay as set in settings.
     private fun buildRow(strict: Boolean) {
         rowBox.removeAllViews()
         rowBox.visibility = if (strict) View.GONE else View.VISIBLE
@@ -232,118 +242,75 @@ class SessionActivity : Activity() {
         val mode = Prefs.appMode(this)   // 0 icon, 1 name, 2 both
         val rowH = Ui.dp(this, BAR_DP)
         val cellW = resources.displayMetrics.widthPixels / PER_ROW
-        val cells = mutableListOf<View>()
-        for (pkg in Prefs.allowed(this).take(PER_ROW * 2)) {
-            val icon = try { packageManager.getApplicationIcon(pkg) }
-            catch (e: PackageManager.NameNotFoundException) { continue }
-            val cell = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setOnClickListener { openApp(pkg) }
-            }
-            if (mode != 1) {
-                val size = Ui.dp(this, if (mode == 0) 32 else 26)
-                cell.addView(ImageView(this).apply { setImageDrawable(icon) },
-                    LinearLayout.LayoutParams(size, size))
-            }
-            if (mode != 0) {
-                cell.addView(TextView(this).apply {
-                    text = Prefs.appName(this@SessionActivity, pkg)
-                    textSize = if (mode == 1) 13f else 10f
-                    setTextColor(Ui.MUTED)
-                    maxLines = 1
-                    maxWidth = cellW - Ui.dp(this@SessionActivity, 8)
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                    gravity = Gravity.CENTER
-                })
-            }
-            cells.add(cell)
-        }
-        if (cells.isEmpty()) {
+        val cells = Prefs.slots(this).map { pkg -> if (pkg.isBlank()) null else appCell(pkg, mode, cellW) }
+        val lastRow = (0 until 2).lastOrNull { r -> (0 until PER_ROW).any { cells[r * PER_ROW + it] != null } }
+        if (lastRow == null) {
             // Faint hint so an empty row is never a mystery.
-            rowBox.addView(Ui.text(this, "Allow apps in settings", 12f, Ui.HINT).apply {
+            rowBox.addView(Ui.text(this, "Add apps in settings", 12f, Ui.HINT).apply {
                 gravity = Gravity.CENTER
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rowH))
             return
         }
-        for (chunk in cells.chunked(PER_ROW)) {
+        for (r in 0..lastRow) {
             val line = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
             }
-            for (c in chunk) line.addView(c, LinearLayout.LayoutParams(cellW, rowH))
+            for (c in 0 until PER_ROW) {
+                line.addView(cells[r * PER_ROW + c] ?: View(this), LinearLayout.LayoutParams(0, rowH, 1f))
+            }
             rowBox.addView(line, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rowH))
         }
     }
 
+    /** One app cell, or null when the app is not installed any more. */
+    private fun appCell(pkg: String, mode: Int, cellW: Int): View? {
+        val icon = try { packageManager.getApplicationIcon(pkg) }
+        catch (e: PackageManager.NameNotFoundException) { return null }
+        val cell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setOnClickListener { openApp(pkg) }
+        }
+        if (mode != 1) {
+            val size = Ui.dp(this, iconDp(mode))
+            cell.addView(ImageView(this).apply { setImageDrawable(icon) },
+                LinearLayout.LayoutParams(size, size))
+        }
+        if (mode != 0) {
+            cell.addView(TextView(this).apply {
+                text = Prefs.appName(this@SessionActivity, pkg)
+                textSize = if (mode == 1) 13f else 10f
+                setTextColor(Ui.MUTED)
+                maxLines = 1
+                maxWidth = cellW - Ui.dp(this@SessionActivity, 8)
+                ellipsize = TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER
+            })
+        }
+        return cell
+    }
+
     private fun openApp(pkg: String) {
         val i = packageManager.getLaunchIntentForPackage(pkg) ?: return
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // NO_USER_ACTION: opening an allowed app on purpose is not "leaving", so the block
+        // plate (see onUserLeaveHint) must not go up.
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
         startActivity(i)
     }
 
-    // ---------- info panel ----------
+    // ---------- info button ----------
 
-    private fun toggle() {
-        if (panel.visibility == View.VISIBLE) {
-            h.removeCallbacks(hidePanel)
-            panel.visibility = View.GONE
-        } else {
-            updateMeta()
-            panel.visibility = View.VISIBLE
-            scheduleHide()
-        }
-    }
-
-    private fun scheduleHide() {
+    /** Shows the time left right now. Pressing again shows the new value and restarts the 2 s. */
+    private fun showLeft() {
+        val left = FocusState.sessionEnd - SystemClock.elapsedRealtime()
+        meta.text = "${FocusState.fmt(left)} left"
+        panel.visibility = View.VISIBLE
         h.removeCallbacks(hidePanel)
-        if (!dialogOpen) h.postDelayed(hidePanel, HIDE_MS)
+        h.postDelayed(hidePanel, HIDE_MS)
     }
 
-    private fun updateMeta() {
-        val s = FocusState
-        val ref = s.ref()
-        val label = when (s.phase) {
-            Phase.SHORT -> "Break left"
-            Phase.LONG -> "Long break left"
-            else -> "Focus left"
-        }
-        val lines = mutableListOf(
-            "$label   ${FocusState.fmt(s.phaseEnd - ref)}",
-            "Session left   ${FocusState.fmt(s.sessionEnd - ref)}"
-        )
-        if (cfg.pomodoro) lines.add("Round ${if (s.phase == Phase.FOCUS) s.cycle + 1 else s.cycle}")
-        lines.add("Focused so far   ${s.focusedMs / 60_000} min")
-        meta.text = lines.joinToString("\n")
-        btnPause.text = if (s.paused) "Resume" else "Pause"
-    }
-
-    private fun pauseOrResume() {
-        send(if (FocusState.paused) FocusService.ACTION_RESUME else FocusService.ACTION_PAUSE)
-        updateMeta()
-        scheduleHide()
-    }
-
-    private fun confirmEnd() {
-        dialogOpen = true
-        h.removeCallbacks(hidePanel)
-        AlertDialog.Builder(this)
-            .setMessage("End this session? You can begin again whenever you like.")
-            .setPositiveButton("End") { _, _ -> send(FocusService.ACTION_STOP) }
-            .setNegativeButton("Keep going", null)
-            .setOnDismissListener {
-                dialogOpen = false
-                Ui.hideBars(window)
-                scheduleHide()
-            }
-            .show()
-    }
-
-    private fun send(action: String) {
-        startService(Intent(this, FocusService::class.java).setAction(action))
-    }
-
-    // ---------- calm message ----------
+    // ---------- break idea and end of session ----------
 
     private fun refresh() {
         val s = FocusState
@@ -357,20 +324,13 @@ class SessionActivity : Activity() {
         val target = if (tipActive) {
             val lead = if (s.phase == Phase.FOCUS) "A small pause, if you like." else "A gentle pause."
             "$lead\n\n${s.tip}"
-        } else {
-            if (now - lastChange > MSG_EVERY_MS) {
-                msgIdx = (msgIdx + 1) % CALM_MESSAGES.size
-                lastChange = now
-            }
-            CALM_MESSAGES[msgIdx]
-        }
+        } else ""
         if (target != shown) {
             shown = target
-            msg.animate().alpha(0f).setDuration(500).withEndAction {
-                msg.text = shown
-                msg.animate().alpha(1f).setDuration(900).start()
+            tipView.animate().alpha(0f).setDuration(500).withEndAction {
+                tipView.text = shown
+                tipView.animate().alpha(if (shown.isEmpty()) 0f else 1f).setDuration(900).start()
             }.start()
         }
-        if (panel.visibility == View.VISIBLE) updateMeta()
     }
 }

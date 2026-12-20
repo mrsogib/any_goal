@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- CHANGED (what): notificationTimeout 100 -> 0.
+     (how) Android no longer waits 100 ms between window-change events.
+     (why) the plate goes up as early as Android reports the change, less glimpse. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:canRetrieveWindowContent="false"
-    android:notificationTimeout="100"
+    android:notificationTimeout="0"
     android:description="@string/block_desc" />

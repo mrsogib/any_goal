@@ -1,16 +1,26 @@
 package com.mrsogib.focus
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.telecom.TelecomManager
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-/** User settings. totalMin is the hard cap for one session (max 180 = 3 hours). */
+/**
+ * User settings. totalMin is the length of one session (1 to 180 minutes, 3 hours is the hard cap).
+ * The time values always go through TimePlan.normalize so they fit each other.
+ */
 data class Config(
     val pomodoro: Boolean = true,
-    val totalMin: Int = 120,
+    // CHANGED (what): the default session length is now 1 minute (was 120).
+    // (how) only the default changed; the other times are pulled into their limits by
+    // TimePlan.normalize when settings are loaded, so a 1 minute session gets a 1 minute focus.
+    // (why) owner wants a 1 minute default.
+    val totalMin: Int = 1,
     val focusMin: Int = 25,
     val shortMin: Int = 5,
     val longMin: Int = 15,
@@ -34,7 +44,8 @@ object Prefs {
     fun load(c: Context): Config {
         val p = sp(c)
         val d = Config()
-        return Config(
+        // CHANGED: the loaded values go through TimePlan.normalize so they always fit each other.
+        return TimePlan.normalize(Config(
             pomodoro = p.getBoolean("pomo", d.pomodoro),
             totalMin = p.getInt("total", d.totalMin),
             focusMin = p.getInt("focus", d.focusMin),
@@ -47,7 +58,7 @@ object Prefs {
             eyes = p.getBoolean("eyes", d.eyes),
             sound = p.getBoolean("sound", d.sound),
             keepOn = p.getBoolean("keepOn", d.keepOn)
-        )
+        ))
     }
 
     fun save(c: Context, g: Config) {
@@ -110,31 +121,69 @@ object Prefs {
         return sum / 60
     }
 
-    // ---------- session screen: allowed apps and display ----------
+    // ---------- session screen: the 10 app slots and display ----------
 
-    /** Ordered package names shown in the bottom row of the session screen. */
-    fun allowed(c: Context): List<String> =
-        (sp(c).getString("allowed", "") ?: "").split("\n").filter { it.isNotBlank() }
+    const val SLOTS = 10
 
-    fun setAllowed(c: Context, list: List<String>) {
-        sp(c).edit().putString("allowed", list.joinToString("\n")).apply()
-    }
-
-    /** Name shown for an app: the user's own name, else the label saved when it was allowed. */
-    fun appName(c: Context, pkg: String): String =
-        sp(c).getString("nm_$pkg", null) ?: sp(c).getString("dl_$pkg", null) ?: pkg
-
-    fun hasCustomName(c: Context, pkg: String) = sp(c).getString("nm_$pkg", null) != null
-
-    // CHANGED (what): setDefaultLabel skips the write when the label is already saved.
-    // (how) compares with the stored value first and returns early.
-    // (why) the settings list called this for every allowed app each time it opened, which
-    // queued a disk write per app for no change.
-    fun setDefaultLabel(c: Context, pkg: String, label: String) {
+    // CHANGED (what): allowed apps are now 10 fixed slots (5 per row, 2 rows) that can have
+    // gaps, instead of a plain list.
+    // (how) stored under the key "slots", one package per line, an empty line = empty slot.
+    // If "slots" was never saved: an old "allowed" list is carried over, otherwise slot 1 gets
+    // the phone's default dialer app and is saved at once.
+    // (why) owner wants to place apps on the focus screen by hand, and the default phone app
+    // allowed from the start.
+    fun slots(c: Context): List<String> {
         val p = sp(c)
-        if (p.getString("dl_$pkg", null) == label) return
-        p.edit().putString("dl_$pkg", label).apply()
+        val raw = p.getString("slots", null)
+        val list: List<String> = when {
+            raw != null -> raw.split("\n")
+            p.contains("allowed") -> (p.getString("allowed", "") ?: "").split("\n").filter { it.isNotBlank() }
+            else -> listOf(defaultDialer(c) ?: "").also { setSlots(c, padSlots(it)) }
+        }
+        return padSlots(list)
     }
+
+    private fun padSlots(list: List<String>) = List(SLOTS) { list.getOrNull(it) ?: "" }
+
+    fun setSlots(c: Context, list: List<String>) {
+        sp(c).edit().putString("slots", padSlots(list).joinToString("\n")).apply()
+    }
+
+    /** Apps that may be opened during focus time: the filled slots, in order. */
+    fun allowed(c: Context): List<String> = slots(c).filter { it.isNotBlank() }
+
+    /** The phone's default dialer package, or null when the phone has none. */
+    private fun defaultDialer(c: Context): String? {
+        try {
+            val tm = c.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+            val pkg = tm?.defaultDialerPackage
+            if (!pkg.isNullOrBlank()) return pkg
+        } catch (e: Exception) { /* fall through to the dial intent below */ }
+        try {
+            val pkg = c.packageManager
+                .resolveActivity(Intent(Intent.ACTION_DIAL), PackageManager.MATCH_DEFAULT_ONLY)
+                ?.activityInfo?.packageName
+            if (pkg != null && pkg != "android") return pkg
+        } catch (e: Exception) { /* no dialer */ }
+        return null
+    }
+
+    // CHANGED (what): app names are looked up from the phone when no own name is saved.
+    // (how) order: the user's own name, the app's current label, an older saved label, the package.
+    // (why) the default dialer is allowed without ever passing through the settings screen, so
+    // no label was saved for it.
+    private fun systemLabel(c: Context, pkg: String): String? = try {
+        val pm = c.packageManager
+        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+    } catch (e: Exception) { null }
+
+    /** The app's own name (ignores any custom name). */
+    fun systemName(c: Context, pkg: String): String =
+        systemLabel(c, pkg) ?: sp(c).getString("dl_$pkg", null) ?: pkg
+
+    /** Name shown for an app on the session screen: the user's own name, else the app's name. */
+    fun appName(c: Context, pkg: String): String =
+        sp(c).getString("nm_$pkg", null) ?: systemName(c, pkg)
 
     /** Blank name = back to the app's own name. */
     fun setCustomName(c: Context, pkg: String, name: String) {

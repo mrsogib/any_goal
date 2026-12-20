@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -25,10 +24,10 @@ import java.util.Date
 class FocusService : Service() {
 
     companion object {
+        // CHANGED (what): the PAUSE, RESUME and STOP actions are gone; only START is left.
+        // (how) removed the constants, their handlers and the notification buttons.
+        // (why) owner rule: a session cannot be paused or ended early. It ends by itself.
         const val ACTION_START = "com.mrsogib.focus.START"
-        const val ACTION_PAUSE = "com.mrsogib.focus.PAUSE"
-        const val ACTION_RESUME = "com.mrsogib.focus.RESUME"
-        const val ACTION_STOP = "com.mrsogib.focus.STOP"
         private const val CH_RUN = "run"
         private const val CH_ALERT = "alert"
         private const val CH_QUIET = "quiet"
@@ -65,9 +64,6 @@ class FocusService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> begin()
-            ACTION_PAUSE -> pause()
-            ACTION_RESUME -> resume()
-            ACTION_STOP -> if (FocusState.phase == Phase.IDLE) stopSelf() else finish(false)
             else -> if (FocusState.phase == Phase.IDLE) stopSelf()
         }
         return START_NOT_STICKY
@@ -85,13 +81,13 @@ class FocusService : Service() {
         if (FocusState.phase != Phase.IDLE) return
         cfg = Prefs.load(this)
         val now = SystemClock.elapsedRealtime()
-        // Hard cap: a session can never be longer than 3 hours.
-        val total = cfg.totalMin.coerceIn(5, 180) * 60_000L
+        // Hard cap: a session can never be longer than 3 hours (and is at least 1 minute).
+        // CHANGED: the lower limit is 1 minute (was 5) so the 1 minute default can run.
+        val total = cfg.totalMin.coerceIn(TimePlan.TOTAL_MIN, TimePlan.TOTAL_MAX) * 60_000L
         val first = if (cfg.pomodoro) cfg.focusMin * 60_000L else total
         FocusState.apply {
             sessionEnd = now + total
             phase = Phase.FOCUS
-            paused = false
             cycle = 0
             focusedMs = 0
             tip = ""
@@ -117,44 +113,22 @@ class FocusService : Service() {
         handler.postDelayed(ticker, 1000)
     }
 
-    private fun pause() {
-        val s = FocusState
-        if (s.phase == Phase.IDLE || s.paused) return
-        val now = SystemClock.elapsedRealtime()
-        if (s.phase == Phase.FOCUS) s.focusedMs += now - lastTick
-        s.paused = true
-        s.pausedAt = now
-        updateRunning()
-    }
-
-    private fun resume() {
-        val s = FocusState
-        if (!s.paused) return
-        val now = SystemClock.elapsedRealtime()
-        val d = now - s.pausedAt
-        // Shift every deadline by the paused time, the session cap moves too.
-        s.phaseStart += d
-        s.phaseEnd += d
-        s.sessionEnd += d
-        nextRemind += d
-        lastTick = now
-        s.paused = false
-        updateRunning()
-    }
-
-    private fun finish(completed: Boolean) {
+    // CHANGED (what): finish() has no "completed" flag, no pause check, always sends the
+    // "Session complete" message.
+    // (how) the only caller left is the timer reaching the end of the session.
+    // (why) sessions cannot be stopped early any more.
+    private fun finish() {
         handler.removeCallbacks(ticker)
         val s = FocusState
         val now = SystemClock.elapsedRealtime()
-        if (!s.paused && s.phase == Phase.FOCUS) s.focusedMs += now - lastTick
+        if (s.phase == Phase.FOCUS) s.focusedMs += now - lastTick
         val ms = s.focusedMs
         s.tip = ""
         Prefs.addSession(this, ms)
         s.phase = Phase.IDLE
-        s.paused = false
         releaseWake()
         stopForeground(STOP_FOREGROUND_REMOVE)
-        if (completed) alert("Session complete", "You focused for ${ms / 60_000} min. Well done!")
+        alert("Session complete", "You focused for ${ms / 60_000} min. Well done!")
         stopSelf()
     }
 
@@ -167,12 +141,12 @@ class FocusService : Service() {
 
     private fun tick() {
         val s = FocusState
-        if (s.paused || s.phase == Phase.IDLE) return
+        if (s.phase == Phase.IDLE) return
         val now = SystemClock.elapsedRealtime()
         if (s.phase == Phase.FOCUS) s.focusedMs += now - lastTick
         lastTick = now
 
-        if (now >= s.sessionEnd) { finish(true); return }
+        if (now >= s.sessionEnd) { finish(); return }
         if (now >= s.phaseEnd) { nextPhase(now); return }
 
         // Simple mode: periodic reminder while the timer keeps running.
@@ -279,15 +253,6 @@ class FocusService : Service() {
         )
     }
 
-    private fun actionIntent(action: String, code: Int): PendingIntent = PendingIntent.getService(
-        this, code, Intent(this, FocusService::class.java).setAction(action), PI_FLAGS
-    )
-
-    private fun action(title: String, action: String, code: Int): Notification.Action =
-        Notification.Action.Builder(
-            Icon.createWithResource(this, R.drawable.ic_stat), title, actionIntent(action, code)
-        ).build()
-
     private fun runningNotification(): Notification {
         val s = FocusState
         val now = SystemClock.elapsedRealtime()
@@ -304,26 +269,20 @@ class FocusService : Service() {
         if (Build.VERSION.SDK_INT >= 31) {
             b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         }
-        if (s.paused) {
-            b.setContentTitle("Paused · $label").setContentText("Tap Resume to continue")
-            b.addAction(action("Resume", ACTION_RESUME, 1))
-        } else {
-            val endClock = android.text.format.DateFormat.getTimeFormat(this)
-                .format(Date(System.currentTimeMillis() + (s.sessionEnd - now)))
-            // The system draws the live countdown, so no per-second updates are needed.
-            b.setContentTitle(label).setContentText("Session ends at $endClock")
-            // CHANGED (what): the live countdown in the notification is set only on Android 7+.
-            // (how) the three calls moved inside an API 24 check; text is unchanged.
-            // (why) setChronometerCountDown does not exist on Android 6, which still shows
-            // the title and the "Session ends at" time.
-            if (Build.VERSION.SDK_INT >= 24) {
-                b.setUsesChronometer(true)
-                    .setChronometerCountDown(true)
-                    .setWhen(System.currentTimeMillis() + (s.phaseEnd - now))
-            }
-            b.addAction(action("Pause", ACTION_PAUSE, 2))
+        val endClock = android.text.format.DateFormat.getTimeFormat(this)
+            .format(Date(System.currentTimeMillis() + (s.sessionEnd - now)))
+        // The system draws the live countdown, so no per-second updates are needed.
+        // CHANGED (what): no Pause / Resume / Stop buttons on the notification.
+        // (how) the paused branch and the three addAction calls were removed; the title,
+        // the "Session ends at" text and the Android 7+ countdown stay the same.
+        // (why) owner rule: no pause and no early end during a session.
+        b.setContentTitle(label).setContentText("Session ends at $endClock")
+        // The live countdown exists only on Android 7+ (API 24); Android 6 still shows the end time.
+        if (Build.VERSION.SDK_INT >= 24) {
+            b.setUsesChronometer(true)
+                .setChronometerCountDown(true)
+                .setWhen(System.currentTimeMillis() + (s.phaseEnd - now))
         }
-        b.addAction(action("Stop", ACTION_STOP, 3))
         return b.build()
     }
 

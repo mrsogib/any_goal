@@ -10,26 +10,32 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
-import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
-import android.widget.TextView
 
 /**
- * Block mode. While a FOCUS phase is running (not paused) and the user opens an app that
- * is not allowed, a full-screen "focus plate" covers everything at once, the calm session
- * screen is brought back, and the plate is removed. This hides the brief glimpse of Home,
- * Recents or the other app. The plate is an accessibility overlay: no extra permission.
+ * Block mode. While a FOCUS phase is running and the user opens an app that is not allowed,
+ * a full-screen plain "focus plate" covers everything at once, the calm session screen is
+ * brought back, and the plate is removed. This hides the brief glimpse of Home, Recents or
+ * the other app.
+ *
+ * With "Display over other apps" allowed, the plate is a real overlay window and is also put
+ * up BEFORE the user leaves the session screen (see cover()), so Home and Recents never show
+ * through. Without that permission it falls back to an accessibility overlay and only reacts
+ * after Android reports the change.
  * It only watches which app came to the front; it never reads screen content
  * (canRetrieveWindowContent = false) and stores nothing.
- * Breaks and pauses are free time: nothing is blocked then.
+ * Breaks are free time: nothing is blocked then.
  */
 class BlockService : AccessibilityService() {
 
     companion object {
+        /** The running service, so the session screen can ask for the plate at once. */
+        @Volatile private var instance: BlockService? = null
+
         /** True when the user has switched this service on in Android's Accessibility settings. */
         fun isEnabled(c: Context): Boolean {
             val v = Settings.Secure.getString(
@@ -40,6 +46,15 @@ class BlockService : AccessibilityService() {
                 it.equals(cn.flattenToString(), true) || it.equals(cn.flattenToShortString(), true)
             }
         }
+
+        /** True when the user allowed "Display over other apps" for this app. */
+        fun canDraw(c: Context): Boolean = Settings.canDrawOverlays(c)
+
+        /** The user is leaving the session screen (Home, Recents): cover the screen right now. */
+        fun cover() { instance?.coverIfBlocking() }
+
+        /** The session screen is back in front: take the plate away. */
+        fun uncover() { instance?.scheduleHide() }
 
         /** System parts that must keep working: notification shade, dialogs, calls. */
         private val SYSTEM_OK = setOf(
@@ -56,23 +71,35 @@ class BlockService : AccessibilityService() {
     private var lastBack = 0L
     private val hidePlate = Runnable { removePlate() }
 
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+    }
+
+    private fun isBlocking(): Boolean = FocusState.phase == Phase.FOCUS && Prefs.block(this)
+
+    // CHANGED (what): the event handler was reorganised and no longer stops when the plate is
+    // already up.
+    // (how) the plate (showPlate) is now separate from the bounce back (startActivity): an
+    // event for a blocked app always asks for the session screen, even when cover() put the
+    // plate up first. An allowed app in front takes the plate away.
+    // (why) with the plate up before the event arrives, the old "already covering, stop"
+    // check would have skipped the bounce back and left the user on the launcher.
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
         if (e == null || e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        val s = FocusState
         val pkg = e.packageName?.toString() ?: return
         val now = SystemClock.elapsedRealtime()
 
-        // The session screen is back in front: take the plate away (after a short minimum).
-        if (plate != null && (pkg == packageName || s.phase != Phase.FOCUS)) {
-            handler.removeCallbacks(hidePlate)
-            handler.postDelayed(hidePlate, maxOf(plateAt + PLATE_MIN_MS - now, 100L))
+        // The session screen is back in front (or focus time is over): take the plate away.
+        if (plate != null && (pkg == packageName || FocusState.phase != Phase.FOCUS)) {
+            scheduleHide()
             return
         }
-
-        if (s.phase != Phase.FOCUS || s.paused) return
-        if (!Prefs.block(this)) return
-        if (plate != null) return                       // already covering
-        if (isAllowed(pkg, e.className?.toString())) return
+        if (!isBlocking()) return
+        if (isAllowed(pkg, e.className?.toString())) {
+            if (plate != null && pkg in Prefs.allowed(this)) scheduleHide()   // an allowed app is in front
+            return
+        }
 
         if (now - lastBack < 800) return
         lastBack = now
@@ -98,39 +125,63 @@ class BlockService : AccessibilityService() {
 
     // ---------- focus plate ----------
 
+    private fun coverIfBlocking() {
+        if (isBlocking()) showPlate()
+    }
+
+    /** Removes the plate after a short minimum, so it never flickers. */
+    private fun scheduleHide() {
+        if (plate == null) return
+        handler.removeCallbacks(hidePlate)
+        val now = SystemClock.elapsedRealtime()
+        handler.postDelayed(hidePlate, maxOf(plateAt + PLATE_MIN_MS - now, 100L))
+    }
+
+    // CHANGED (what): the plate is a plain screen in the app background colour, with no text,
+    // and it is a "Display over other apps" window when that permission is granted.
+    // (how) window type: TYPE_APPLICATION_OVERLAY (Android 8+) or TYPE_PHONE (Android 6, 7)
+    // with the permission, otherwise the accessibility overlay as before. If Android refuses
+    // the first type, the accessibility overlay is tried.
+    // (why) owner wants the funny text gone and the glimpse of system screens gone for good.
+    @Suppress("DEPRECATION")
     private fun showPlate() {
         if (plate != null) return
         Ui.init(this)
-        val v = FrameLayout(this).apply {
-            setBackgroundColor(Ui.BG)
-            addView(TextView(this@BlockService).apply {
-                text = "Gently back to your focus"
-                textSize = 20f
-                setTextColor(Ui.CALM)
-                gravity = Gravity.CENTER
-            }, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        val v = FrameLayout(this).apply { setBackgroundColor(Ui.BG) }
+        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        val types = ArrayList<Int>()
+        if (canDraw(this)) {
+            types.add(
+                if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                else WindowManager.LayoutParams.TYPE_PHONE
+            )
         }
-        val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.OPAQUE
-        )
-        if (Build.VERSION.SDK_INT >= 28) {
-            lp.layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-        }
-        try {
-            (getSystemService(WINDOW_SERVICE) as WindowManager).addView(v, lp)
-            plate = v
-            plateAt = SystemClock.elapsedRealtime()
-            handler.postDelayed(hidePlate, PLATE_MAX_MS)
-        } catch (ex: Exception) {
-            plate = null   // overlay refused: the plain bounce-back still works
+        types.add(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        for (type in types) {
+            val lp = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                type, flags, PixelFormat.OPAQUE
+            )
+            if (Build.VERSION.SDK_INT >= 28) {
+                lp.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            try {
+                wm.addView(v, lp)
+                plate = v
+                plateAt = SystemClock.elapsedRealtime()
+                handler.removeCallbacks(hidePlate)
+                handler.postDelayed(hidePlate, PLATE_MAX_MS)
+                return
+            } catch (ex: Exception) {
+                // this window type was refused: try the next one; if none works, the plain
+                // bounce back to the session screen still happens
+            }
         }
     }
 
@@ -144,11 +195,13 @@ class BlockService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        instance = null
         removePlate()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        instance = null
         removePlate()
         super.onDestroy()
     }

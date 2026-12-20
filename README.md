@@ -3,28 +3,43 @@
 Minimal focus timer in pure Kotlin. No libraries, only Android platform APIs.
 
 ## What it does
-- Session length up to **3 hours** (hard cap in `FocusService.begin()` and the slider).
-- **Pomodoro mode**: focus, short break, long break every 4th round, until the cap.
+- Session length from **1 minute (the default)** up to **3 hours** (hard cap in `TimePlan` and
+  `FocusService.begin()`).
+- **No pause and no early end**: a session cannot be paused or stopped. It ends by itself.
+- **Pomodoro mode**: focus, short break, long break every 4th round, until the session ends.
   Each break notification suggests water, stretch/exercise, a walk or an eye rest
   (each can be switched off).
-- **Simple mode**: one block with periodic reminders (10-60 min).
-- Runs as a foreground service (works with the screen off), live countdown and
-  Pause / Resume / Stop in the notification.
+- **Simple mode**: one block with periodic reminders.
+- Runs as a foreground service (works with the screen off); the notification shows the end time
+  and a live countdown (Android 7+), with no buttons.
 - Stats: focused minutes today and in the last 7 days.
-
 - Theme **follows the system** (light or dark), on every screen.
 
+## Time settings (`TimePlan`)
+- All five times are always visible: session length, focus, short break, long break, reminder.
+  Under each slider its current minimum and maximum are written.
+- The limits follow each other: focus <= session, short break <= focus, long break >= short
+  break, reminder <= session. When a limit moves, the other sliders adapt (a slider with only one
+  possible value is shown but cannot move). The mode toggle only dims the group it does not use.
+- **Auto-fit**: for a session length, focus and break lengths close to 25 / 5 / 15 min are chosen
+  so the session ends exactly when a focus block ends. A value still equal to the automatic one
+  follows the session length; a value set by hand is kept and only clamped to the new limits.
+- Slider stops: every minute below 10, every 5 up to 60, every 10 above.
+
 ## Calm session screen (SessionActivity)
-- Near-blank screen, soft rotating messages. No countdown up front.
-- Thin top bar: small clock (left) and an **i** button (right).
-  Tapping **i** shows time left, session left, round, focused time and Pause / End.
-  It hides itself after **2 seconds** unless tapped again first.
-- Bottom area: the apps you allowed, 5 per row, 2 rows at most (10 apps). Every row has the same height as the top bar. Hidden only in Strict mode.
-- Back button is ignored on purpose. Use End in the info panel or the notification.
+- Empty middle. Only during a break, a gentle break idea appears there.
+- Top bar: a **big, light clock** (left; its digits are as tall as the app icons) and an **i**
+  button (right). Each press of **i** shows only the **time left at that moment** (no countdown,
+  no buttons); it hides after **2 seconds**, and pressing again shows the new value.
+- Bottom area: the **10 slots** you filled, 5 per row, 2 rows, each app in the place you gave it
+  (gaps stay blank). Every row has the same height as the top bar. Hidden only in Strict mode.
+- Back button is ignored on purpose.
 
 ## Session screen settings
 - Labels: icon only / name only / icon and name.
-- Choose allowed apps and give each a custom name.
+- **10 slots** laid out like the focus screen. An empty slot is a dashed circle with **+**:
+  tap it to pick an app. Tap an app to get **Replace**, **Rename** and **Remove** buttons.
+  The phone's default dialer app sits in slot 1 until you change it.
 - **Strict mode**: screen pinning. Android asks for confirmation; while pinned, no
   other app can open, so the app row is hidden.
   Without strict mode, the app cannot stop the user leaving through the Home button.
@@ -33,23 +48,32 @@ Minimal focus timer in pure Kotlin. No libraries, only Android platform APIs.
 - Settings > **Block other apps during focus**, then switch Any Goal on in Android
   Accessibility (if Android says "Restricted setting": App info > menu > Allow
   restricted settings).
+- Also allow **Display over other apps** (button in the same settings page).
 - During a running FOCUS phase, opening any app that is not allowed brings the calm
   screen straight back. Allowed apps, keyboards, notification shade, permission
-  pop-ups and calls keep working. Breaks and pauses are free time.
-- A full-screen **focus plate** (accessibility overlay, no extra permission) covers the
-  screen the instant a blocked app appears, so the glimpse of Home/Recents/the app is hidden;
-  it is removed once the session screen is in front.
+  pop-ups and calls keep working. Breaks are free time.
+- A plain full-screen **focus plate** covers the screen. With "Display over other apps" it is
+  put up the moment the user presses Home or Recents on the session screen (before the other
+  screen is drawn, `SessionActivity.onUserLeaveHint` -> `BlockService.cover`), so nothing shows
+  through. Leaving an ALLOWED app cannot be seen in advance, so there the plate appears as soon
+  as Android reports the change (event delay set to 0). Without the permission it uses an
+  accessibility overlay and only the second case exists.
 - `BlockService` only sees which app came to the front; it never reads screen content.
+- With no pause or end, the only ways out of a running session are waiting for it to end or
+  restarting the phone. Keep sessions short while testing.
 - Recommended: Block mode ON, Strict mode OFF (strict pinning hides the app row).
 
 ## Owner rules (do not break)
 - App theme always follows the system light/dark setting (`Ui.init` in every `onCreate`).
 - Version stays 1.0 until the owner says otherwise (`app/build.gradle.kts`).
-- Session never longer than 180 minutes.
+- Default session is 1 minute; never longer than 180 minutes.
+- No pause and no end during a session (no buttons in the app or the notification).
+- The default phone app is allowed from the start.
 - The user must not be able to use non-allowed apps during focus time (Block mode).
 - Top bar and every app row share one height (`BAR_DP` in `SessionActivity`); 5 apps per row, 2 rows max (`PER_ROW`).
-- Info panel auto-hides after 2 s (`HIDE_MS`).
-- Messages stay calm and gentle, never pushy.
+- The info button shows only the time left at the press (no countdown) and hides after 2 s (`HIDE_MS`).
+- The clock's digits are as tall as the app icons, light weight, never bold.
+- No time setting is ever hidden; their limits follow each other (`TimePlan`).
 - Works on Android 6 (API 23) up to Android 16 and newer. Any API newer than 23 must sit behind a
   `Build.VERSION.SDK_INT` check, with an older-version fallback.
 - Session screen draws edge to edge: no black strip under the status bar or camera cut-out, and
@@ -68,13 +92,14 @@ referenced from the manifest and Android's saved Accessibility setting, so do no
 
 | File | Role |
 | --- | --- |
-| `MainActivity` | setup screen and status (header, setup card, stats card) |
-| `SessionActivity` | calm session screen (message, top bar, info panel, app rows) |
-| `SettingsActivity` | labels, allowed apps, Block mode, Strict mode |
+| `MainActivity` | setup screen and status (header, setup card with the time sliders, stats card) |
+| `SessionActivity` | calm session screen (clock, time-left button, 10 app slots) |
+| `SettingsActivity` | labels, 10 app slots, Block mode, overlay permission, Strict mode |
 | `FocusService` | timer engine and notifications |
-| `BlockService` | accessibility service for Block mode and the focus plate |
+| `BlockService` | accessibility service for Block mode and the focus plate overlay |
 | `FocusState` | live timer state shared by service and screens |
-| `Prefs` | saved settings, allowed apps, daily stats (`Config` = timer settings) |
+| `Prefs` | saved settings, the 10 slots, daily stats (`Config` = timer settings) |
+| `TimePlan` | limits, auto-fit and slider stops for the five time settings |
 | `Ui` | light/dark palettes (`DARK`, `LIGHT`) and shared view helpers |
 
 Resources: `res/values` (+ `values-night`) hold the app name, the Block mode description and the
@@ -99,12 +124,21 @@ Every changed place in the code carries a `CHANGED (what / how / why)` comment.
   Android 6 and 7 use the PNGs in `mipmap-*dpi`. Both are drawn from the same measurements.
 - README: removed a rule that was listed twice, added the layout above.
 
+## Second round (features, as asked)
+Every changed place carries a `CHANGED (what / how / why)` comment.
+- Session screen: info button = time left only; calm center texts removed (break ideas stay);
+  clock big and light; no pause or end anywhere; slots keep their places.
+- Settings: 10 slots with + / Replace / Rename / Remove; "Display over other apps" row.
+- Defaults: 1 minute session; default dialer app in slot 1.
+- Time settings: `TimePlan`, all sliders visible with linked limits and auto-fit.
+- Block mode: real overlay plate, plate up before leaving the session screen, no event delay.
+
 ## Android versions (6 to 16+)
 - `minSdk` 23, `targetSdk` and `compileSdk` 34. Apps built for 34 also run on Android 15 and 16.
 - Android 6 and 7: no notification channels (priority, sound and vibration are set on the
   notification) and no live countdown inside the notification (text shows the end time).
   Android 6 and 7 have no system dark mode, so the app stays light there.
-- Android 8+: notification channels, foreground service start, light navigation bar icons.
+- Android 8+: notification channels, foreground service start, light navigation bar icons, `TYPE_APPLICATION_OVERLAY` for the plate (Android 6 and 7 use `TYPE_PHONE`).
 - Android 9+: camera cut-out is used by the session screen; Android 11+: new insets API.
 - Raising `targetSdk` to 35 or higher forces edge-to-edge on every screen; the session screen
   is already ready for it, the setup and settings screens would then need bar padding too.

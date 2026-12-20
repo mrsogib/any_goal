@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -26,8 +27,6 @@ import android.widget.Toast
 /** Setup screen. While a session runs, it shows a way back to the calm session screen. */
 class MainActivity : Activity() {
 
-    private class SeekRow(val box: LinearLayout, val bar: SeekBar)
-
     private var cfg = Config()
     private val h = Handler(Looper.getMainLooper())
     private val loop = object : Runnable {
@@ -42,13 +41,18 @@ class MainActivity : Activity() {
     private lateinit var tvInfo: TextView
     private lateinit var bar: ProgressBar
     private lateinit var btnMain: Button
-    private lateinit var btnStop: Button
     private lateinit var btnOpen: Button
     private lateinit var setupBox: LinearLayout
     private lateinit var pomoGroup: LinearLayout
     private lateinit var simpleGroup: LinearLayout
     private lateinit var tvStats: TextView
-    private lateinit var totalRow: SeekRow
+
+    // CHANGED (what): one TimeRow per time setting; they all stay on screen.
+    private lateinit var rowTotal: TimeRow
+    private lateinit var rowFocus: TimeRow
+    private lateinit var rowShort: TimeRow
+    private lateinit var rowLong: TimeRow
+    private lateinit var rowRemind: TimeRow
 
     // CHANGED (what): new flag, true while the Today / Last 7 days text is up to date.
     // (how) set false on resume and while a session runs; refresh() recomputes the stats
@@ -86,37 +90,98 @@ class MainActivity : Activity() {
         Prefs.save(this, c)
     }
 
+    private val mins: (Int) -> String = { "$it min" }
+
     private fun dur(m: Int) = when {
         m < 60 -> "$m min"
         m % 60 == 0 -> "${m / 60} h"
         else -> "${m / 60} h ${m % 60} min"
     }
 
-    private fun seekRow(
-        parent: ViewGroup, label: String, min: Int, max: Int, step: Int, value: Int,
-        fmt: (Int) -> String, onChange: (Int) -> Unit
-    ): SeekRow {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, Ui.dp(this@MainActivity, 8), 0, 0)
-        }
-        val tv = Ui.text(this, "$label: ${fmt(value)}", 14f, Ui.TEXT)
-        val sb = SeekBar(this)
-        sb.max = (max - min) / step
-        sb.progress = (value - min) / step
-        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                val v = min + p * step
-                tv.text = "$label: ${fmt(v)}"
-                onChange(v)
+    // CHANGED (what): seekRow() is replaced by the TimeRow class: a slider whose minimum,
+    // maximum and value can be changed from outside, with its limits written under it.
+    // (how) the slider stops on the values of TimePlan.steps(min, max); set() rebuilds the
+    // stops (silently, no callbacks) when another setting changes the limits; a move by the
+    // user goes to onTime(), which lets TimePlan adjust the other rows.
+    // (why) owner wants every time setting visible, auto-adjusted, and with limits that
+    // follow each other.
+    private inner class TimeRow(
+        parent: ViewGroup,
+        private val label: String,
+        private val fmt: (Int) -> String,
+        private val field: TimePlan.Field
+    ) {
+        private val tv = Ui.text(this@MainActivity, "", 14f, Ui.TEXT)
+        private val sb = SeekBar(this@MainActivity)
+        private val tvMin = Ui.text(this@MainActivity, "", 11f, Ui.HINT)
+        private val tvMax = Ui.text(this@MainActivity, "", 11f, Ui.HINT).apply { gravity = Gravity.END }
+        private var vals: List<Int> = listOf(0)
+        private var silent = false
+
+        init {
+            val box = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, Ui.dp(this@MainActivity, 8), 0, 0)
             }
-            override fun onStartTrackingTouch(s: SeekBar?) {}
-            override fun onStopTrackingTouch(s: SeekBar?) {}
-        })
-        box.addView(tv)
-        box.addView(sb)
-        parent.addView(box)
-        return SeekRow(box, sb)
+            val limits = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+            limits.addView(tvMin, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            limits.addView(tvMax, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            box.addView(tv)
+            box.addView(sb)
+            box.addView(limits)
+            parent.addView(box)
+            sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                    if (silent || !fromUser) return
+                    tv.text = "$label: ${fmt(vals[p])}"
+                    onTime(field, vals[p], this@TimeRow)
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+
+        private fun nearest(v: Int): Int =
+            vals.indices.minByOrNull { Math.abs(vals[it] - v) } ?: 0
+
+        /** Sets the limits and the value without telling anyone. */
+        fun set(lo: Int, hi: Int, value: Int) {
+            silent = true
+            vals = TimePlan.steps(lo, hi)
+            sb.max = vals.size - 1
+            sb.progress = nearest(value)
+            sb.isEnabled = vals.size > 1     // one possible value: shown, but nothing to move
+            tv.text = "$label: ${fmt(value)}"
+            tvMin.text = fmt(lo)
+            tvMax.text = fmt(hi)
+            silent = false
+        }
+
+        /** Chooses the stop nearest to [value], as if the user had moved the slider there. */
+        fun pick(value: Int) {
+            val i = nearest(value)
+            silent = true
+            sb.progress = i
+            silent = false
+            tv.text = "$label: ${fmt(vals[i])}"
+            onTime(field, vals[i], this)
+        }
+    }
+
+    /** One time setting was changed by the user: apply it, let the others adapt, show it all. */
+    private fun onTime(field: TimePlan.Field, value: Int, source: TimeRow?) {
+        update(TimePlan.adapt(cfg, field, value))
+        syncRows(source)
+    }
+
+    /** Puts every row's limits and value in line with cfg (the row being dragged is skipped). */
+    private fun syncRows(skip: TimeRow? = null) {
+        fun put(row: TimeRow, r: TimePlan.Range, v: Int) { if (row !== skip) row.set(r.min, r.max, v) }
+        put(rowTotal, TimePlan.totalRange(), cfg.totalMin)
+        put(rowFocus, TimePlan.focusRange(cfg.totalMin), cfg.focusMin)
+        put(rowShort, TimePlan.shortRange(cfg.focusMin), cfg.shortMin)
+        put(rowLong, TimePlan.longRange(cfg.shortMin, cfg.totalMin), cfg.longMin)
+        put(rowRemind, TimePlan.remindRange(cfg.totalMin), cfg.remindMin)
     }
 
     private fun card(): LinearLayout = LinearLayout(this).apply {
@@ -164,7 +229,7 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Title, phase, big time, progress bar, info line and the Start / Stop / Open buttons. */
+    /** Title, phase, big time, progress bar, info line and the Start / Open buttons. */
     private fun buildHeader(root: LinearLayout) {
         root.addView(Ui.text(this, "Any Goal", 22f, Ui.TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
 
@@ -191,11 +256,12 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, Ui.dp(this@MainActivity, 16), 0, 0)
         }
-        btnMain = Ui.button(this, "Start", Ui.ACCENT) { onMain() }
-        btnStop = Ui.button(this, "Stop", Ui.BTN2, Ui.TEXT) { send(FocusService.ACTION_STOP) }
-        val lp = { LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1f).apply { marginEnd = Ui.dp(this@MainActivity, 8) } }
-        btns.addView(btnMain, lp())
-        btns.addView(btnStop, lp())
+        // CHANGED (what): no Stop button, and the main button only starts a session.
+        // (how) btnStop and the Pause / Resume use of btnMain are removed; btnMain is hidden
+        // while a session runs (refresh).
+        // (why) owner rule: no pause and no early end during a session.
+        btnMain = Ui.button(this, "Start", Ui.ACCENT) { startSession() }
+        btns.addView(btnMain, LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1f))
         root.addView(btns)
         btnOpen = Ui.button(this, "Open focus screen", Ui.BTN2, Ui.TEXT) {
             startActivity(Intent(this, SessionActivity::class.java))
@@ -210,9 +276,7 @@ class MainActivity : Activity() {
         setupBox.addView(toggle("Pomodoro mode (focus + breaks)", cfg.pomodoro) {
             update(cfg.copy(pomodoro = it)); applyGroups()
         })
-        totalRow = seekRow(setupBox, "Session length (max 3 h)", 15, 180, 5, cfg.totalMin, ::dur) {
-            update(cfg.copy(totalMin = it))
-        }
+        rowTotal = TimeRow(setupBox, "Session length", ::dur, TimePlan.Field.TOTAL)
         val chips = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, Ui.dp(this@MainActivity, 8), 0, 0)
@@ -220,20 +284,25 @@ class MainActivity : Activity() {
         for (m in listOf(30, 60, 90, 120, 180)) {
             chips.addView(Ui.text(this, dur(m), 13f, Ui.ACCENT).apply {
                 setPadding(0, Ui.dp(this@MainActivity, 6), Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 6))
-                setOnClickListener { totalRow.bar.progress = (m - 15) / 5 }
+                setOnClickListener { rowTotal.pick(m) }
             })
         }
         setupBox.addView(chips)
 
+        // CHANGED (what): the Pomodoro rows and the reminder row are both always on screen.
+        // (how) applyGroups() only dims the group that the chosen mode does not use; all
+        // sliders keep working and adapt to each other through TimePlan.
+        // (why) owner: no time setting may disappear.
         pomoGroup = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        seekRow(pomoGroup, "Focus", 10, 60, 5, cfg.focusMin, { "$it min" }) { update(cfg.copy(focusMin = it)) }
-        seekRow(pomoGroup, "Short break", 3, 15, 1, cfg.shortMin, { "$it min" }) { update(cfg.copy(shortMin = it)) }
-        seekRow(pomoGroup, "Long break (every 4th)", 10, 30, 5, cfg.longMin, { "$it min" }) { update(cfg.copy(longMin = it)) }
+        rowFocus = TimeRow(pomoGroup, "Focus", mins, TimePlan.Field.FOCUS)
+        rowShort = TimeRow(pomoGroup, "Short break", mins, TimePlan.Field.SHORT)
+        rowLong = TimeRow(pomoGroup, "Long break (every 4th)", mins, TimePlan.Field.LONG)
         setupBox.addView(pomoGroup)
 
         simpleGroup = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        seekRow(simpleGroup, "Remind me every", 10, 60, 5, cfg.remindMin, { "$it min" }) { update(cfg.copy(remindMin = it)) }
+        rowRemind = TimeRow(simpleGroup, "Remind me every", mins, TimePlan.Field.REMIND)
         setupBox.addView(simpleGroup)
+        syncRows()
 
         setupBox.addView(Ui.text(this, "Break ideas", 14f, Ui.MUTED).apply {
             setPadding(0, Ui.dp(this@MainActivity, 16), 0, 0)
@@ -260,9 +329,12 @@ class MainActivity : Activity() {
         return stats
     }
 
+    // CHANGED (what): the group the chosen mode does not use is dimmed, not hidden.
+    // (how) alpha 0.5 instead of visibility GONE; the sliders still work.
+    // (why) owner: other time settings must not get hidden.
     private fun applyGroups() {
-        pomoGroup.visibility = if (cfg.pomodoro) View.VISIBLE else View.GONE
-        simpleGroup.visibility = if (cfg.pomodoro) View.GONE else View.VISIBLE
+        pomoGroup.alpha = if (cfg.pomodoro) 1f else 0.5f
+        simpleGroup.alpha = if (cfg.pomodoro) 0.5f else 1f
     }
 
     private fun send(action: String) {
@@ -275,20 +347,14 @@ class MainActivity : Activity() {
         else startService(i)
     }
 
-    private fun onMain() {
-        val s = FocusState
-        when {
-            s.phase == Phase.IDLE -> {
-                if (Prefs.block(this) && !BlockService.isEnabled(this)) {
-                    Toast.makeText(this, "Block mode is on, but Accessibility is off for Any Goal",
-                        Toast.LENGTH_LONG).show()
-                }
-                send(FocusService.ACTION_START)
-                startActivity(Intent(this, SessionActivity::class.java))
-            }
-            s.paused -> send(FocusService.ACTION_RESUME)
-            else -> send(FocusService.ACTION_PAUSE)
+    private fun startSession() {
+        if (FocusState.phase != Phase.IDLE) return
+        if (Prefs.block(this) && !BlockService.isEnabled(this)) {
+            Toast.makeText(this, "Block mode is on, but Accessibility is off for Any Goal",
+                Toast.LENGTH_LONG).show()
         }
+        send(FocusService.ACTION_START)
+        startActivity(Intent(this, SessionActivity::class.java))
     }
 
     private fun refresh() {
@@ -296,27 +362,26 @@ class MainActivity : Activity() {
         val running = s.phase != Phase.IDLE
         if (running) statsFresh = false   // CHANGED: a session is on, so the stats will change when it ends
         setupBox.visibility = if (running) View.GONE else View.VISIBLE
-        btnStop.visibility = if (running) View.VISIBLE else View.GONE
+        btnMain.visibility = if (running) View.GONE else View.VISIBLE
         btnOpen.visibility = if (running) View.VISIBLE else View.GONE
 
         val color = if (s.phase == Phase.SHORT || s.phase == Phase.LONG) Ui.GREEN else Ui.ACCENT
         bar.progressTintList = ColorStateList.valueOf(color)
 
         if (running) {
-            val ref = s.ref()
+            val ref = SystemClock.elapsedRealtime()
             val rem = s.phaseEnd - ref
             val label = when (s.phase) {
                 Phase.SHORT -> "SHORT BREAK"
                 Phase.LONG -> "LONG BREAK"
                 else -> "FOCUS"
             }
-            tvPhase.text = if (s.paused) "PAUSED · $label" else label
+            tvPhase.text = label
             tvTime.text = FocusState.fmt(rem)
             val len = (s.phaseEnd - s.phaseStart).coerceAtLeast(1)
             bar.progress = ((1.0 - rem.toDouble() / len) * 1000).toInt().coerceIn(0, 1000)
             val round = if (cfg.pomodoro) " · Round ${if (s.phase == Phase.FOCUS) s.cycle + 1 else s.cycle}" else ""
             tvInfo.text = "Session left ${FocusState.fmt(s.sessionEnd - ref)}$round"
-            btnMain.text = if (s.paused) "Resume" else "Pause"
         } else {
             tvPhase.text = "READY"
             tvTime.text = FocusState.fmt((if (cfg.pomodoro) cfg.focusMin else cfg.totalMin) * 60_000L)
@@ -324,7 +389,6 @@ class MainActivity : Activity() {
             tvInfo.text = if (cfg.pomodoro)
                 "Up to ${dur(cfg.totalMin)} · ${cfg.focusMin} min focus, ${cfg.shortMin} min breaks"
             else "One ${dur(cfg.totalMin)} block · reminder every ${cfg.remindMin} min"
-            btnMain.text = "Start"
             // CHANGED (what): the stats text is rebuilt only when statsFresh is false.
             // (how) same text as before, wrapped in the flag check.
             // (why) see statsFresh: avoids re-reading storage every 500 ms.
