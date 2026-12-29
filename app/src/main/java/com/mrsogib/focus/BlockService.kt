@@ -62,7 +62,15 @@ class BlockService : AccessibilityService() {
             "com.android.incallui", "com.android.server.telecom"
         )
         private const val PLATE_MIN_MS = 400L    // plate stays at least this long (no flicker)
-        private const val PLATE_MAX_MS = 1500L   // safety: plate never stays longer than this
+
+        // CHANGED (what): safety limit of the plate 1.5 s -> 5 s; new retry constants.
+        // (how) the plate now waits for the session screen instead of leaving on a short timer;
+        // the limit only exists so a failed start can never leave an opaque plate on the phone.
+        // (why) fast repeated Home presses used to outlast the 1.5 s timer and show the launcher.
+        private const val PLATE_MAX_MS = 5000L
+        private const val MIN_GAP_MS = 250L      // events closer than this share one bounce
+        private const val RETRY_MS = 400L        // bounce again while a blocked app is still in front
+        private const val MAX_RETRIES = 10
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -70,6 +78,25 @@ class BlockService : AccessibilityService() {
     private var plateAt = 0L
     private var lastBack = 0L
     private val hidePlate = Runnable { removePlate() }
+
+    // CHANGED (what): the service remembers that a blocked app is in front and keeps sending
+    // the user back until the session screen really arrives.
+    // (how) foreign is set by a blocked-app event and cleared when the session screen (or an
+    // allowed app) is reported; retry runs every RETRY_MS (at most MAX_RETRIES times) while it
+    // is set, and every new blocked-app event starts the count again.
+    // (why) pressing Home many times quickly: the old 800 ms pause between bounces ignored
+    // the later presses, and pressing Home on the launcher gives no new event, so nothing
+    // brought the user back from the phone's home screen.
+    private var foreign = false
+    private var retries = 0
+    private val retry = object : Runnable {
+        override fun run() {
+            if (!foreign || !isBlocking() || retries >= MAX_RETRIES) return
+            retries++
+            bounce()
+            handler.postDelayed(this, RETRY_MS)
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -80,9 +107,10 @@ class BlockService : AccessibilityService() {
 
     // CHANGED (what): the event handler was reorganised and no longer stops when the plate is
     // already up.
-    // (how) the plate (showPlate) is now separate from the bounce back (startActivity): an
-    // event for a blocked app always asks for the session screen, even when cover() put the
-    // plate up first. An allowed app in front takes the plate away.
+    // (how) the plate (showPlate) is separate from the bounce back (startActivity): an event
+    // for a blocked app always asks for the session screen, even when cover() put the plate
+    // up first, and starts the retry loop (see foreign / retry). An allowed app or the
+    // session screen in front takes the plate away and stops the retries.
     // (why) with the plate up before the event arrives, the old "already covering, stop"
     // check would have skipped the bounce back and left the user on the launcher.
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
@@ -90,19 +118,32 @@ class BlockService : AccessibilityService() {
         val pkg = e.packageName?.toString() ?: return
         val now = SystemClock.elapsedRealtime()
 
-        // The session screen is back in front (or focus time is over): take the plate away.
-        if (plate != null && (pkg == packageName || FocusState.phase != Phase.FOCUS)) {
-            scheduleHide()
+        // The session screen is back in front (or focus time is over): stop, take the plate away.
+        if (pkg == packageName || FocusState.phase != Phase.FOCUS) {
+            foreign = false
+            handler.removeCallbacks(retry)
+            if (plate != null) scheduleHide()
             return
         }
         if (!isBlocking()) return
         if (isAllowed(pkg, e.className?.toString())) {
+            foreign = false
+            handler.removeCallbacks(retry)
             if (plate != null && pkg in Prefs.allowed(this)) scheduleHide()   // an allowed app is in front
             return
         }
 
-        if (now - lastBack < 800) return
-        lastBack = now
+        // A blocked app is in front: send the user back now, and keep doing so until it works.
+        foreign = true
+        retries = 0
+        if (now - lastBack >= MIN_GAP_MS) bounce()
+        handler.removeCallbacks(retry)
+        handler.postDelayed(retry, RETRY_MS)
+    }
+
+    /** Covers the screen and brings the session screen to the front. */
+    private fun bounce() {
+        lastBack = SystemClock.elapsedRealtime()
         showPlate()
         startActivity(
             Intent(this, SessionActivity::class.java)
@@ -145,7 +186,16 @@ class BlockService : AccessibilityService() {
     // (why) owner wants the funny text gone and the glimpse of system screens gone for good.
     @Suppress("DEPRECATION")
     private fun showPlate() {
-        if (plate != null) return
+        if (plate != null) {
+            // CHANGED (what): asking for the plate while it is already up keeps it up.
+            // (how) cancels a pending removal and restarts the minimum and safety times.
+            // (why) a removal scheduled after the first Home press must not take the plate
+            // away right after the user pressed Home again.
+            handler.removeCallbacks(hidePlate)
+            plateAt = SystemClock.elapsedRealtime()
+            handler.postDelayed(hidePlate, PLATE_MAX_MS)
+            return
+        }
         Ui.init(this)
         val v = FrameLayout(this).apply { setBackgroundColor(Ui.BG) }
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -196,12 +246,16 @@ class BlockService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         instance = null
+        foreign = false
+        handler.removeCallbacks(retry)
         removePlate()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         instance = null
+        foreign = false
+        handler.removeCallbacks(retry)
         removePlate()
         super.onDestroy()
     }

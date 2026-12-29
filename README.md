@@ -6,6 +6,11 @@ Minimal focus timer in pure Kotlin. No libraries, only Android platform APIs.
 - Session length from **1 minute (the default)** up to **3 hours** (hard cap in `TimePlan` and
   `FocusService.begin()`).
 - **No pause and no early end**: a session cannot be paused or stopped. It ends by itself.
+- **Starting is deliberately hard** (`SlideToStart`): there is no Start button. Two slide controls
+  must both be taken along their whole, screen-wide track: one above everything, one where the
+  Start button used to be. Any order; the first stays latched (green, "Ready") until the second
+  is done, then the session starts. A tap or a short slide does nothing, only a finger on the
+  thumb starts a slide, and a lone latched slider resets after 10 s or when the screen is left.
 - **Pomodoro mode**: focus, short break, long break every 4th round, until the session ends.
   Each break notification suggests water, stretch/exercise, a walk or an eye rest
   (each can be switched off).
@@ -58,6 +63,10 @@ Minimal focus timer in pure Kotlin. No libraries, only Android platform APIs.
   through. Leaving an ALLOWED app cannot be seen in advance, so there the plate appears as soon
   as Android reports the change (event delay set to 0). Without the permission it uses an
   accessibility overlay and only the second case exists.
+- **Home pressed many times quickly**: the service remembers that a blocked app is in front and
+  sends the user back every 0.4 s (up to 10 times) until the session screen is really there; a
+  new Home press while the plate is up keeps the plate up (`BlockService.foreign`, `retry`,
+  `showPlate`). The plate leaves only once the session screen has window focus (safety limit 5 s).
 - `BlockService` only sees which app came to the front; it never reads screen content.
 - With no pause or end, the only ways out of a running session are waiting for it to end or
   restarting the phone. Keep sessions short while testing.
@@ -68,6 +77,9 @@ Minimal focus timer in pure Kotlin. No libraries, only Android platform APIs.
 - Version stays 1.0 until the owner says otherwise (`app/build.gradle.kts`).
 - Default session is 1 minute; never longer than 180 minutes.
 - No pause and no end during a session (no buttons in the app or the notification).
+- A session starts only when BOTH slide controls were taken to the end (any order). No single tap
+  may ever start one.
+- Repeated Home presses must never leave the user on the phone's home screen during focus time.
 - The default phone app is allowed from the start.
 - The user must not be able to use non-allowed apps during focus time (Block mode).
 - Top bar and every app row share one height (`BAR_DP` in `SessionActivity`); 5 apps per row, 2 rows max (`PER_ROW`).
@@ -99,6 +111,7 @@ referenced from the manifest and Android's saved Accessibility setting, so do no
 | `BlockService` | accessibility service for Block mode and the focus plate overlay |
 | `FocusState` | live timer state shared by service and screens |
 | `Prefs` | saved settings, the 10 slots, daily stats (`Config` = timer settings) |
+| `SlideToStart` | the slide control that replaces the Start button |
 | `TimePlan` | limits, auto-fit and slider stops for the five time settings |
 | `Ui` | light/dark palettes (`DARK`, `LIGHT`) and shared view helpers |
 
@@ -132,6 +145,12 @@ Every changed place carries a `CHANGED (what / how / why)` comment.
 - Defaults: 1 minute session; default dialer app in slot 1.
 - Time settings: `TimePlan`, all sliders visible with linked limits and auto-fit.
 - Block mode: real overlay plate, plate up before leaving the session screen, no event delay.
+
+## Third round (as asked)
+Every changed place carries a `CHANGED (what / how / why)` comment.
+- Start: Start button replaced by two slide-to-start controls (`SlideToStart`, `MainActivity.onSlid`).
+- Block mode: fast repeated Home presses no longer reach the phone's home screen (retry loop,
+  plate kept up, 800 ms pause between bounces removed).
 
 ## Android versions (6 to 16+)
 - `minSdk` 23, `targetSdk` and `compileSdk` 34. Apps built for 34 also run on Android 15 and 16.

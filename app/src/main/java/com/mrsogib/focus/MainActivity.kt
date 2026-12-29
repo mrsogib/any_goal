@@ -40,7 +40,13 @@ class MainActivity : Activity() {
     private lateinit var tvTime: TextView
     private lateinit var tvInfo: TextView
     private lateinit var bar: ProgressBar
-    private lateinit var btnMain: Button
+    // CHANGED (what): the Start button is replaced by two slide-to-start controls.
+    // (how) slideTop sits above everything, slideMain where the Start button was; each has a
+    // track as wide as the screen. Both must be taken to the end, in any order; the first one
+    // stays latched (green, "Ready") until the second is done, then the session starts.
+    // (why) owner wants starting a session to be impossible by accident (no single tap).
+    private lateinit var slideTop: SlideToStart
+    private lateinit var slideMain: SlideToStart
     private lateinit var btnOpen: Button
     private lateinit var setupBox: LinearLayout
     private lateinit var pomoGroup: LinearLayout
@@ -60,6 +66,12 @@ class MainActivity : Activity() {
     // (why) refresh() runs twice a second and used to read the stats from storage on every
     // run (14+ reads and 8 date formatters per second). They only change when a session ends.
     private var statsFresh = false
+
+    /** Puts both slide controls back at the start (also used as the latch time-out). */
+    private val resetSliders = Runnable {
+        if (::slideTop.isInitialized) slideTop.reset()
+        if (::slideMain.isInitialized) slideMain.reset()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -82,6 +94,8 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         h.removeCallbacks(loop)
+        h.removeCallbacks(resetSliders)
+        resetSliders.run()   // leaving the screen disarms a half-done start
         super.onPause()
     }
 
@@ -231,6 +245,11 @@ class MainActivity : Activity() {
 
     /** Title, phase, big time, progress bar, info line and the Start / Open buttons. */
     private fun buildHeader(root: LinearLayout) {
+        // CHANGED: first slide control, above everything on the screen (see slideTop).
+        slideTop = SlideToStart(this, "Slide to start") { onSlid() }
+        root.addView(slideTop, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 56)).apply { bottomMargin = Ui.dp(this@MainActivity, 16) })
+
         root.addView(Ui.text(this, "Any Goal", 22f, Ui.TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
 
         tvPhase = Ui.text(this, "READY", 13f, Ui.MUTED).apply {
@@ -256,12 +275,12 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, Ui.dp(this@MainActivity, 16), 0, 0)
         }
-        // CHANGED (what): no Stop button, and the main button only starts a session.
-        // (how) btnStop and the Pause / Resume use of btnMain are removed; btnMain is hidden
-        // while a session runs (refresh).
-        // (why) owner rule: no pause and no early end during a session.
-        btnMain = Ui.button(this, "Start", Ui.ACCENT) { startSession() }
-        btns.addView(btnMain, LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1f))
+        // CHANGED (what): no Stop button and no Start button; a second slide control sits here.
+        // (how) the old Start button's place now holds slideMain (see the field comment).
+        // (why) no single tap may start a session; no pause and no early end either.
+        slideMain = SlideToStart(this, "Slide to start") { onSlid() }
+        btns.addView(slideMain, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 56)))
         root.addView(btns)
         btnOpen = Ui.button(this, "Open focus screen", Ui.BTN2, Ui.TEXT) {
             startActivity(Intent(this, SessionActivity::class.java))
@@ -347,6 +366,20 @@ class MainActivity : Activity() {
         else startService(i)
     }
 
+    /** One slide control reached the end. Both latched = start; otherwise wait for the other. */
+    private fun onSlid() {
+        h.removeCallbacks(resetSliders)
+        if (slideTop.latched && slideMain.latched) {
+            resetSliders.run()
+            startSession()
+        } else {
+            // CHANGED (what): a lone latched slider un-latches itself after 10 seconds.
+            // (how) the reset is posted again each time a slider latches.
+            // (why) otherwise a half-done start could stay armed for a later accidental slide.
+            h.postDelayed(resetSliders, 10_000L)
+        }
+    }
+
     private fun startSession() {
         if (FocusState.phase != Phase.IDLE) return
         if (Prefs.block(this) && !BlockService.isEnabled(this)) {
@@ -362,7 +395,9 @@ class MainActivity : Activity() {
         val running = s.phase != Phase.IDLE
         if (running) statsFresh = false   // CHANGED: a session is on, so the stats will change when it ends
         setupBox.visibility = if (running) View.GONE else View.VISIBLE
-        btnMain.visibility = if (running) View.GONE else View.VISIBLE
+        val slideVis = if (running) View.GONE else View.VISIBLE
+        slideTop.visibility = slideVis
+        slideMain.visibility = slideVis
         btnOpen.visibility = if (running) View.VISIBLE else View.GONE
 
         val color = if (s.phase == Phase.SHORT || s.phase == Phase.LONG) Ui.GREEN else Ui.ACCENT
